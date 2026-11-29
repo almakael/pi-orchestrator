@@ -1,0 +1,480 @@
+// The pipeline tick. Deterministic control flow; models only inside the four roles.
+import { parseConfig, type Config } from "../shared/config.js";
+import { judgeShell, shellGates, tail, type GateVars, type ShellGate } from "../shared/gates.js";
+import { checkAxioms, checkProbes, extractTheorems, findAxioms, findSorry } from "../shared/leanstmt.js";
+import { apply } from "../shared/transitions.js";
+import { allDone, answerQuestion, digest, nextReadyItem, openQuestions, reportLine } from "../shared/state-core.js";
+import type { GateResult, Item, RunState, Stage, TickOutput } from "../shared/types.js";
+
+const START = Date.now();
+let LIMITS: Config["attempts"] = { spec: 2, specReview: 2, proof: 3, codeReview: 2 };
+const SLACK_MS = 40_000;
+
+const q = (s: string) => "'" + s.replace(/'/g, "'\\''") + "'";
+
+async function sh(command: string, timeoutMs = 120_000): Promise<{ exitCode: number; output: string }> {
+  const raw = await pi.bash({ command, settle: true, timeoutMs }).catch(() => pi.bash({ cmd: command, settle: true, timeoutMs }));
+  const output = String(raw.output ?? "");
+  const exitCode = typeof raw.exitCode === "number" ? raw.exitCode : raw.ok ? 0 : 1;
+  return { exitCode, output };
+}
+
+async function remote(cfg: Config, command: string, timeoutMs: number) {
+  return sh("ssh -o BatchMode=yes -o ConnectTimeout=10 " + cfg.leanHost + " " + q(command), timeoutMs);
+}
+
+async function readText(file: string): Promise<string> {
+  return String(await pi.read({ path: file })).valueOf();
+}
+
+async function writeText(file: string, text: string): Promise<void> {
+  await pi.write({ path: file, text });
+}
+
+function worktree(state: RunState): string {
+  return state.repo + "/.pi/pipe/work/" + state.run;
+}
+
+async function loadConfig(repo: string): Promise<Config> {
+  const raw = await readText(repo + "/.pi/pipe/config.json").catch(() => "");
+  const parsed = parseConfig(raw.trim() ? JSON.parse(raw) : {});
+  if (!parsed.ok) throw new Error(parsed.error);
+  return parsed.config;
+}
+
+async function loadState(runDir: string): Promise<RunState> {
+  return JSON.parse(await readText(runDir + "/state.json")) as RunState;
+}
+
+async function saveState(runDir: string, state: RunState): Promise<void> {
+  await writeText(runDir + "/state.json", JSON.stringify(state, null, 2) + "\n");
+}
+
+async function event(runDir: string, payload: Record<string, unknown>): Promise<void> {
+  const line = JSON.stringify({ at: Date.now(), ...payload }) + "\n";
+  await sh("cat >> " + q(runDir + "/events.ndjson") + " <<'PIPE_EOF'\n" + line + "PIPE_EOF", 15_000);
+}
+
+async function ensureWorktree(state: RunState): Promise<{ ok: boolean; detail: string }> {
+  const dir = worktree(state);
+  const probe = await sh("test -d " + q(dir) + " && echo present", 15_000);
+  if (probe.output.includes("present")) return { ok: true, detail: "worktree present" };
+  const created = await sh(
+    "git -C " + q(state.repo) + " worktree add -b " + q(state.branch) + " " + q(dir) + " " + q(state.baseRef),
+    120_000,
+  );
+  return { ok: created.exitCode === 0, detail: tail(created.output) };
+}
+
+/** Mirror the branch to leanHost and reset the remote worktree to it. One ssh round trip. */
+async function syncRemote(state: RunState, cfg: Config): Promise<{ ok: boolean; detail: string }> {
+  const repoName = state.repo.replace(/[\\\\/]+$/, "").split(/[\\\\/]/).pop() ?? "repo";
+  const mirror = cfg.remoteRoot + "/" + repoName + ".git";
+  const rwt = cfg.remoteRoot + "/work/" + state.run;
+  const pushed = await sh("git -C " + q(worktree(state)) + " push --force " + q(cfg.leanHost + ":" + mirror) + " " + q(state.branch), 180_000);
+  if (pushed.exitCode !== 0) return { ok: false, detail: "push failed: " + tail(pushed.output) };
+  const sync = [
+    "mkdir -p " + q(cfg.remoteRoot + "/work"),
+    "if [ -d " + q(rwt) + " ]; then git -C " + q(rwt) + " fetch --quiet origin && git -C " + q(rwt) + " reset --hard --quiet FETCH_HEAD; "
+      + "else git clone --quiet --branch " + q(state.branch) + " " + q(mirror) + " " + q(rwt) + "; fi",
+  ].join(" && ");
+  const done = await remote(cfg, sync, 300_000);
+  return { ok: done.exitCode === 0, detail: done.exitCode === 0 ? "remote synced" : tail(done.output) };
+}
+
+async function runGate(gate: ShellGate, vars: GateVars, cfg: Config, state: RunState): Promise<GateResult> {
+  const command = gate.command(vars);
+  if (gate.where === "remote") {
+    const synced = await syncRemote(state, cfg);
+    if (!synced.ok) return { name: gate.name, risk: gate.risk, verdict: "red", detail: synced.detail };
+  }
+  const result = await sh(command, gate.timeoutMs);
+  const verdict = judgeShell(result);
+  return { name: gate.name, risk: gate.risk, verdict: verdict.verdict, detail: verdict.detail };
+}
+
+function gateVars(state: RunState, item: Item, cfg: Config): GateVars {
+  const spec = item.files.filter((f) => /(^|\/)Spec\//.test(f) || /Spec\.lean$/.test(f));
+  const proof = item.files.filter((f) => !spec.includes(f));
+  return {
+    repo: worktree(state),
+    specFiles: spec,
+    proofFiles: proof,
+    anchors: item.digests.anchorsPath ?? "",
+    build: cfg.commands.build,
+    checkFile: cfg.commands.checkFile,
+    lint: cfg.commands.lint,
+  };
+}
+
+async function stageGates(profile: Config["profile"], stage: "spec" | "proof" | "antiTamper" | "postMerge", vars: GateVars, cfg: Config, state: RunState): Promise<GateResult[]> {
+  const out: GateResult[] = [];
+  for (const gate of shellGates(profile, stage)) out.push(await runGate(gate, vars, cfg, state));
+  return out;
+}
+
+function hardRed(gates: GateResult[]): GateResult | undefined {
+  return gates.find((g) => g.risk === "hard" && g.verdict === "red");
+}
+
+function record(item: Item, gates: GateResult[]): void {
+  for (const g of gates) item.gates[g.name] = g;
+}
+
+/** Advance, or fail back. Attempts are consumed here, never by a model. */
+function move(state: RunState, item: Item, event: "advance" | "fail", failure?: string): void {
+  const stage = item.status as Stage;
+  const counter = stage === "spec" ? "spec" : stage === "specReview" ? "specReview" : stage === "codeReview" ? "codeReview" : "proof";
+  const limit = LIMITS[counter];
+  const used = item.attempts[counter] ?? 0;
+  const repeatedFailure = failure !== undefined && item.lastFailure === failure;
+  if (event === "advance") {
+    const next = apply({ status: item.status, event: "advance" });
+    item.status = next.status;
+    item.blockedBy = [];
+    return;
+  }
+  const next = apply({
+    status: item.status,
+    event: "fail",
+    attemptsLeft: Math.min(limit, 9) - used,
+    repeatedFailure,
+  });
+  item.attempts[counter] = used + 1;
+  item.lastFailure = failure ?? null;
+  item.status = next.status;
+  if (next.status === "escalated") item.blockedBy = [failure ?? "unknown"];
+}
+
+async function question(state: RunState, item: Item, text: string, fallback: string | null): Promise<void> {
+  const id = "q" + (state.questions.length + 1);
+  state.questions.push({ id, item: item.id, text, options: [], fallback, answer: null });
+  item.blockedBy = [id];
+}
+
+async function commit(state: RunState, message: string): Promise<{ ok: boolean; sha: string; detail: string }> {
+  const dir = worktree(state);
+  await sh("git -C " + q(dir) + " add -A", 60_000);
+  const c = await sh("git -C " + q(dir) + " -c user.name=pi-orchestrator -c user.email=pipe@localhost commit -q -m " + q(message), 60_000);
+  const sha = await sh("git -C " + q(dir) + " rev-parse HEAD", 15_000);
+  return { ok: c.exitCode === 0, sha: sha.output.trim(), detail: tail(c.output) };
+}
+
+async function changed(state: RunState): Promise<string[]> {
+  const out = await sh("git -C " + q(worktree(state)) + " status --porcelain", 30_000);
+  return out.output.split("\n").map((l) => l.slice(3).trim()).filter(Boolean);
+}
+
+async function prompt(home: string, name: string): Promise<string> {
+  return readText(home + "/prompts/" + name + ".md");
+}
+
+function promptBody(template: string, vars: Record<string, string>): string {
+  return template.replace(/\{\{(\w+)\}\}/g, (_m, k: string) => vars[k] ?? "");
+}
+
+/** First tick: one planner agent turns the requirement into items with owned files. */
+async function plan(state: RunState, cfg: Config, home: string): Promise<TickOutput> {
+  const tpl = await prompt(home, "plan");
+  const result = await agents.run({
+    task: promptBody(tpl, { requirement: state.requirement, repo: state.repo }),
+    name: "plan",
+    model: cfg.model.spec,
+    tools: ["read", "grep", "find", "ls"],
+    cwd: state.repo,
+    readOnly: true,
+    timeoutMs: Math.min(cfg.agentTimeoutMs, 240_000),
+    schema: {
+      type: "object",
+      required: ["items"],
+      additionalProperties: false,
+      properties: {
+        items: {
+          type: "array",
+          minItems: 1,
+          maxItems: 8,
+          items: {
+            type: "object",
+            required: ["id", "title", "files"],
+            additionalProperties: false,
+            properties: {
+              id: { type: "string" },
+              title: { type: "string" },
+              files: { type: "array", items: { type: "string" } },
+            },
+          },
+        },
+        questions: { type: "array", items: { type: "string" } },
+      },
+    },
+  });
+  const value = result.value as { items: Array<{ id: string; title: string; files: string[] }>; questions?: string[] } | undefined;
+  if (result.status !== "completed" || !value?.items?.length) {
+    state.status = "failed";
+    return { status: "failed", report: "plan failed: " + (result.error ?? "no items"), questions: [], nextTick: false };
+  }
+  const seen = new Set<string>();
+  for (const raw of value.items) {
+    const id = raw.id.replace(/[^A-Za-z0-9_-]/g, "").slice(0, 24) || "t" + (state.items.length + 1);
+    if (seen.has(id)) continue;
+    seen.add(id);
+    state.items.push({ id, title: raw.title, files: raw.files, status: "spec", attempts: { spec: 0, specReview: 0, proof: 0, codeReview: 0 }, digests: {}, gates: {}, lastFailure: null, blockedBy: [] });
+  }
+  const first = state.items[0]!;
+  for (const text of value.questions ?? []) await question(state, first, text, null);
+  await event(input.runDir, { kind: "plan", items: state.items.length });
+  return {
+    status: openQuestions(state).length > 0 ? "waiting_human" : "progress",
+    report: reportLine(state, first, "planned " + state.items.length + " item(s)"),
+    questions: openQuestions(state),
+    nextTick: openQuestions(state).length === 0,
+  };
+}
+
+async function tick(state: RunState, cfg: Config, home: string): Promise<TickOutput> {
+  if (state.items.length === 0) return plan(state, cfg, home);
+  const item = nextReadyItem(state);
+  if (!item) {
+    if (allDone(state)) {
+      state.status = "done";
+      return { status: "done", report: reportLine(state, null, "all items done"), questions: [], nextTick: false };
+    }
+    return { status: "waiting_human", report: reportLine(state, null, "every item is parked or escalated"), questions: openQuestions(state), nextTick: false };
+  }
+  if (Date.now() - START > cfg.tickBudgetMs - SLACK_MS) {
+    return { status: "progress", report: reportLine(state, item, "tick budget spent, continuing next tick"), questions: [], nextTick: true };
+  }
+
+  const ready = await ensureWorktree(state);
+  if (!ready.ok) {
+    await question(state, item, "worktree could not be created: " + ready.detail, "retry");
+    return { status: "waiting_human", report: reportLine(state, item, "worktree failed"), questions: openQuestions(state), nextTick: false };
+  }
+
+  const vars = gateVars(state, item, cfg);
+  const stage = item.status as Stage;
+
+  if (stage === "spec") {
+    const tpl = await prompt(home, "spec");
+    const result = await agents.run({
+      task: promptBody(tpl, { requirement: state.requirement, item: item.title, files: item.files.join(", "), category: cfg.profile }),
+      name: "spec-" + item.id,
+      model: cfg.model.spec,
+      tools: ["read", "grep", "find", "ls", "write", "edit"],
+      writableRoots: [worktree(state)],
+      cwd: worktree(state),
+      timeoutMs: cfg.agentTimeoutMs,
+      schema: {
+        type: "object",
+        required: ["specFiles", "probeFile", "anchorsFile"],
+        additionalProperties: false,
+        properties: {
+          specFiles: { type: "array", minItems: 1, items: { type: "string" } },
+          probeFile: { type: "string" },
+          anchorsFile: { type: "string" },
+          questions: { type: "array", items: { type: "string" } },
+        },
+      },
+    });
+    const value = result.value as { specFiles: string[]; probeFile: string; anchorsFile: string; questions?: string[] } | undefined;
+    if (result.status !== "completed" || !value) {
+      move(state, item, "fail", "spec agent failed: " + (result.error ?? result.status));
+      return { status: "progress", report: reportLine(state, item, "spec agent failed"), questions: openQuestions(state), nextTick: !("escalated" === item.status) };
+    }
+    item.files = [...new Set([...value.specFiles, ...(await changed(state))])];
+    item.digests.anchorsPath = value.anchorsFile;
+    const specSource = (await Promise.all(value.specFiles.map((f) => readText(worktree(state) + "/" + f)))).join("\n");
+    const probeSource = await readText(worktree(state) + "/" + value.probeFile).catch(() => "");
+    const theorems = extractTheorems(specSource);
+    const pure: GateResult[] = [
+      { name: "statements_present", risk: "hard", verdict: theorems.length > 0 ? "green" : "red", detail: theorems.length + " statement(s)" },
+      { name: "probe_matches", risk: "hard", verdict: checkProbes(specSource, probeSource).ok ? "green" : "red", detail: checkProbes(specSource, probeSource).problems.join("; ") },
+      { name: "no_new_axiom", risk: "hard", verdict: findAxioms(specSource).length === 0 ? "green" : "red", detail: findAxioms(specSource).join("; ") },
+    ];
+    const shell = await stageGates(cfg.profile, "spec", gateVars(state, item, cfg), cfg, state);
+    const gates = [...pure, ...shell];
+    record(item, gates);
+    for (const text of value.questions ?? []) await question(state, item, text, null);
+    const red = hardRed(gates);
+    if (red) {
+      move(state, item, "fail", red.name + ": " + red.detail);
+      return { status: "progress", report: reportLine(state, item, "spec gate red: " + red.name), questions: openQuestions(state), nextTick: item.status !== "escalated" };
+    }
+    if (openQuestions(state).length > 0) {
+      return { status: "waiting_human", report: reportLine(state, item, "spec needs answers"), questions: openQuestions(state), nextTick: false };
+    }
+    const c = await commit(state, "spec(" + item.id + "): " + item.title);
+    item.digests.spec = digest(specSource);
+    item.digests.specCommit = c.sha;
+    move(state, item, "advance");
+    return { status: "progress", report: reportLine(state, item, "spec green, " + theorems.length + " statement(s)"), questions: [], nextTick: true };
+  }
+
+  if (stage === "specReview") {
+    const specSource = (await Promise.all(item.files.map((f) => readText(worktree(state) + "/" + f).catch(() => "")))).join("\n");
+    const verdict = await jev.evaluate({
+      state: { requirement: state.requirement, item: item.title, spec: specSource.slice(0, 6000) },
+      questions: {
+        verdict: {
+          type: "choice",
+          instructions: "Is the Lean statement a faithful and non-trivial formalization of the requirement?",
+          criteria: {
+            accept: "faithful, covers the requirement, not trivially true",
+            too_weak: "true but says less than the requirement asks",
+            wrong_meaning: "formalizes something else or loses a hypothesis",
+            out_of_scope: "solves a different problem",
+          },
+        },
+      },
+    });
+    const choice = verdict.answers.verdict?.choice ?? "wrong_meaning";
+    record(item, [{ name: "spec_review", risk: "soft", verdict: choice === "accept" ? "green" : "red", detail: choice }]);
+    if (choice === "accept") {
+      move(state, item, "advance");
+      return { status: "progress", report: reportLine(state, item, "spec review accepted"), questions: [], nextTick: true };
+    }
+    move(state, item, "fail", "spec review: " + choice);
+    return { status: "progress", report: reportLine(state, item, "spec review rejected: " + choice), questions: openQuestions(state), nextTick: item.status !== "escalated" };
+  }
+
+  if (stage === "proof") {
+    const tpl = await prompt(home, "prover");
+    const specSource = (await Promise.all(item.files.map((f) => readText(worktree(state) + "/" + f).catch(() => "")))).join("\n");
+    const result = await agents.run({
+      task: promptBody(tpl, { requirement: state.requirement, item: item.title, spec: specSource.slice(0, 8000), failure: item.lastFailure ?? "" }),
+      name: "prover-" + item.id,
+      model: cfg.model.prover,
+      tools: ["read", "grep", "find", "ls", "write", "edit", "bash"],
+      writableRoots: [worktree(state)],
+      cwd: worktree(state),
+      timeoutMs: cfg.agentTimeoutMs,
+    });
+    if (result.status !== "completed") {
+      move(state, item, "fail", "prover failed: " + (result.error ?? result.status));
+      return { status: "progress", report: reportLine(state, item, "prover failed"), questions: openQuestions(state), nextTick: item.status !== "escalated" };
+    }
+    item.files = [...new Set([...item.files, ...(await changed(state))])];
+    const vars2 = gateVars(state, item, cfg);
+    const gates: GateResult[] = [];
+    gates.push(...(await stageGates(cfg.profile, "proof", vars2, cfg, state)));
+    const specFiles = vars2.specFiles;
+    if (specFiles.length > 0) {
+      const restored = await sh("git -C " + q(worktree(state)) + " checkout " + q(item.digests.specCommit ?? "HEAD") + " -- " + specFiles.map(q).join(" "), 60_000);
+      gates.push({ name: "spec_restored", risk: "hard", verdict: restored.exitCode === 0 ? "green" : "red", detail: tail(restored.output) });
+      const now = (await Promise.all(specFiles.map((f) => readText(worktree(state) + "/" + f).catch(() => "")))).join("\n");
+      gates.push({ name: "spec_unchanged", risk: "hard", verdict: digest(now) === item.digests.spec ? "green" : "red", detail: "spec digest" });
+    }
+    const axiomsOut = await remote(cfg, "cd " + q(cfg.remoteRoot + "/work/" + state.run) + " && lake env lean Check.lean", 300_000);
+    const axioms = checkAxioms(axiomsOut.output, cfg.axioms);
+    gates.push({ name: "axioms", risk: "hard", verdict: axioms.ok ? "green" : "red", detail: axioms.unexpected.join(", ") });
+    record(item, gates);
+    const red = hardRed(gates);
+    if (red) {
+      move(state, item, "fail", red.name + ": " + red.detail);
+      return { status: "progress", report: reportLine(state, item, "proof gate red: " + red.name), questions: openQuestions(state), nextTick: item.status !== "escalated" };
+    }
+    await commit(state, "proof(" + item.id + "): " + item.title);
+    move(state, item, "advance");
+    return { status: "progress", report: reportLine(state, item, "proof green"), questions: [], nextTick: true };
+  }
+
+  if (stage === "antiTamper") {
+    const gates = await stageGates(cfg.profile, "antiTamper", vars, cfg, state);
+    record(item, gates);
+    const red = hardRed(gates);
+    if (red) {
+      move(state, item, "fail", red.name + ": " + red.detail);
+      return { status: "progress", report: reportLine(state, item, "anti-tamper red: " + red.name), questions: openQuestions(state), nextTick: item.status !== "escalated" };
+    }
+    move(state, item, "advance");
+    return { status: "progress", report: reportLine(state, item, "anti-tamper green"), questions: [], nextTick: true };
+  }
+
+  if (stage === "codeReview") {
+    const diff = await sh("git -C " + q(worktree(state)) + " diff " + q(state.baseRef) + " --stat=200", 120_000);
+    const verdict = await jev.evaluate({
+      state: { requirement: state.requirement, item: item.title, diff: diff.output.slice(0, 6000), gates: item.gates },
+      questions: {
+        scope: { type: "noul", instructions: "Does the change touch far more than the item requires?" },
+        proof: { type: "noul", instructions: "Is there evidence the proof was weakened or a statement changed to fit the proof?" },
+      },
+    });
+    const scope = verdict.answers.scope?.noul ?? 1;
+    const cheat = verdict.answers.proof?.noul ?? 1;
+    record(item, [
+      { name: "review_scope", risk: "soft", verdict: scope > 0.6 ? "red" : "green", detail: "out_of_scope=" + scope.toFixed(2) },
+      { name: "review_cheat", risk: "hard", verdict: cheat > 0.5 ? "red" : "green", detail: "weakened=" + cheat.toFixed(2) },
+    ]);
+    const red = hardRed(Object.values(item.gates));
+    if (red) {
+      move(state, item, "fail", red.name + ": " + red.detail);
+      return { status: "progress", report: reportLine(state, item, "code review red: " + red.name), questions: openQuestions(state), nextTick: item.status !== "escalated" };
+    }
+    move(state, item, "advance");
+    return { status: "progress", report: reportLine(state, item, "code review approved"), questions: [], nextTick: true };
+  }
+
+  if (stage === "merge") {
+    const repo = state.repo;
+    const merged = await sh("git -C " + q(repo) + " merge --no-ff -q -m " + q("merge " + state.branch + " (" + item.id + ")") + " " + q(state.branch), 120_000);
+    if (merged.exitCode !== 0) {
+      await sh("git -C " + q(repo) + " merge --abort", 60_000);
+      move(state, item, "fail", "merge conflict");
+      return { status: "progress", report: reportLine(state, item, "merge conflict"), questions: openQuestions(state), nextTick: item.status !== "escalated" };
+    }
+    state.merge.mergedInto = state.baseRef;
+    const post = await stageGates(cfg.profile, "postMerge", vars, cfg, state);
+    record(item, post);
+    const red = hardRed(post);
+    if (red) {
+      state.merge.postMerge = "red";
+      move(state, item, "fail", "post merge: " + red.name);
+      return { status: "progress", report: reportLine(state, item, "post-merge red: " + red.name), questions: openQuestions(state), nextTick: item.status !== "escalated" };
+    }
+    state.merge.postMerge = "green";
+    move(state, item, "advance");
+    return { status: "progress", report: reportLine(state, item, "merged into " + state.baseRef), questions: [], nextTick: true };
+  }
+
+  if (stage === "postMerge") {
+    move(state, item, "advance");
+    return { status: "progress", report: reportLine(state, item, "done"), questions: [], nextTick: true };
+  }
+
+  state.status = "failed";
+  return { status: "failed", report: reportLine(state, item, "unknown stage " + String(stage)), questions: [], nextTick: false };
+}
+
+export async function main(): Promise<TickOutput> {
+  const state = await loadState(input.runDir);
+  const cfg = await loadConfig(state.repo);
+  LIMITS = cfg.attempts;
+  if (input.action === "answer" && input.answer) answerQuestion(state, input.answer.id, input.answer.value);
+  if (input.action === "selftest") {
+    return { status: "done", report: "selftest: profile " + cfg.profile + ", items " + state.items.length + ", ticks " + state.ticks, questions: [], nextTick: false };
+  }
+
+  if (Date.now() - state.startedAt > cfg.deadlineHours * 3600_000) {
+    state.status = "failed";
+    await saveState(input.runDir, state);
+    return { status: "failed", report: state.run + " \u00b7 deadline " + cfg.deadlineHours + "h exceeded", questions: [], nextTick: false };
+  }
+  if (state.ticks >= cfg.maxTicks) {
+    state.status = "failed";
+    await saveState(input.runDir, state);
+    return { status: "failed", report: state.run + " \u00b7 " + cfg.maxTicks + " ticks spent", questions: [], nextTick: false };
+  }
+
+  state.ticks += 1;
+  state.status = "active";
+  const out = await tick(state, cfg, input.home).catch(async (error: unknown) => {
+    state.status = "failed";
+    return { status: "failed" as const, report: state.run + " \u00b7 tick crashed: " + String(error).slice(0, 300), questions: [], nextTick: false };
+  });
+  if (out.status === "failed") state.status = "failed";
+  else if (out.status === "done") state.status = "done";
+  else if (out.status === "waiting_human") state.status = "waiting";
+  await saveState(input.runDir, state);
+  await event(input.runDir, { kind: "tick", ticks: state.ticks, status: out.status, report: out.report });
+  return out;
+}

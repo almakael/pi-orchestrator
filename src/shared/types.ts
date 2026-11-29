@@ -1,0 +1,86 @@
+// Contract types. One source of truth for state.json and the tick I/O.
+export type Profile = "lean-proof" | "lean-research" | "equivalence" | "ts-code";
+
+export const STAGES = ["spec", "specReview", "proof", "antiTamper", "codeReview", "merge", "postMerge"] as const;
+export type Stage = (typeof STAGES)[number];
+
+export type Status = "new" | Stage | "done" | "escalated" | "blocked" | "failed" | "cancelled";
+
+export type GateRisk = "hard" | "soft";
+export type GateVerdict = "green" | "red" | "skipped";
+export interface GateResult {
+  name: string;
+  risk: GateRisk;
+  verdict: GateVerdict;
+  detail: string;
+}
+
+export interface Attempts {
+  spec: number;
+  specReview: number;
+  proof: number;
+  codeReview: number;
+}
+
+export interface Item {
+  id: string;
+  title: string;
+  /** Repo-relative paths this item owns. Disjoint across items: parallel edits must not overlap. */
+  files: string[];
+  status: Status;
+  attempts: Attempts;
+  /** sha256 of the stage artifacts the next stage must not change. */
+  digests: Record<string, string>;
+  gates: Record<string, GateResult>;
+  lastFailure: string | null;
+  blockedBy: string[];
+}
+
+export interface Question {
+  id: string;
+  item: string | null;
+  text: string;
+  options: string[];
+  fallback: string | null;
+  answer: string | null;
+}
+
+export interface MergeState {
+  mergedInto: string | null;
+  postMerge: "green" | "red" | null;
+}
+
+export interface RunState {
+  version: 1;
+  run: string;
+  profile: Profile;
+  /** The requirement text exactly as it arrived. No markdown file is created for it. */
+  requirement: string;
+  repo: string;
+  baseRef: string;
+  branch: string;
+  ticks: number;
+  startedAt: number;
+  status: "active" | "waiting" | "done" | "failed" | "cancelled";
+  items: Item[];
+  merge: MergeState;
+  questions: Question[];
+}
+
+export type TickAction = "start" | "tick" | "answer" | "resume" | "selftest";
+
+export interface TickInput {
+  /** Absolute path of the installed package, for resolving prompts/. */
+  home: string;
+  runDir: string;
+  action: TickAction;
+  answer?: { id: string; value: string };
+}
+
+export interface TickOutput {
+  status: "progress" | "waiting_human" | "done" | "failed" | "cancelled";
+  /** One line for the transcript: stage, item, gate, what happens next. */
+  report: string;
+  questions: Question[];
+  nextTick: boolean;
+}

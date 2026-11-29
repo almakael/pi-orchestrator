@@ -1,0 +1,139 @@
+// .pi/pipe/config.json: read, validate, default. No zod, no schema library.
+import type { Profile } from "./types.js";
+
+export interface Config {
+  profile: Profile;
+  baseRef: string;
+  /** ssh alias or user@host of the Debian box that owns Lean. */
+  leanHost: string;
+  /** Directory on leanHost holding the bare mirror and run worktrees. */
+  remoteRoot: string;
+  concurrency: number;
+  maxTicks: number;
+  deadlineHours: number;
+  tickBudgetMs: number;
+  agentTimeoutMs: number;
+  attempts: { spec: number; specReview: number; proof: number; codeReview: number };
+  model: { spec: string; review: string; prover: string };
+  commands: {
+    /** Authoritative build, run on leanHost through flock. */
+    build: string;
+    /** Single-file check for fast iterations, run on leanHost. */
+    checkFile: string;
+    /** Formatter/linter, run on leanHost. */
+    lint: string;
+    /** Node/TS build for the ts-code profile, run locally. */
+    localBuild: string;
+    localTest: string;
+  };
+  axioms: string[];
+  /** Extra extensions granted to research agents (e.g. donsetch). */
+  agentExtensions: string[];
+}
+
+export const DEFAULT_CONFIG: Config = {
+  profile: "lean-proof",
+  baseRef: "main",
+  leanHost: "lean",
+  remoteRoot: "/home/almakael/pipe",
+  concurrency: 2,
+  maxTicks: 200,
+  deadlineHours: 12,
+  tickBudgetMs: 12 * 60 * 1000,
+  agentTimeoutMs: 9 * 60 * 1000,
+  attempts: { spec: 2, specReview: 2, proof: 3, codeReview: 2 },
+  model: { spec: "deepseek/deepseek-flash", review: "deepseek/deepseek-flash", prover: "deepseek/deepseek-flash" },
+  commands: {
+    build: "lake build -j2",
+    checkFile: "lake env lean",
+    lint: "lean-fmt",
+    localBuild: "npm run typecheck",
+    localTest: "npm test",
+  },
+  axioms: ["propext", "Classical.choice", "Quot.sound"],
+  agentExtensions: ["donsetch"],
+};
+
+const PROFILES: readonly Profile[] = ["lean-proof", "lean-research", "equivalence", "ts-code"];
+
+function num(v: unknown, lo: number, hi: number): number | null {
+  return typeof v === "number" && Number.isInteger(v) && v >= lo && v <= hi ? v : null;
+}
+
+function str(v: unknown): string | null {
+  return typeof v === "string" && v.trim().length > 0 ? v : null;
+}
+
+/** Only known keys, only valid values; anything else is an error, never a silent default. */
+export function parseConfig(raw: unknown): { ok: true; config: Config } | { ok: false; error: string } {
+  if (typeof raw !== "object" || raw === null) return { ok: false, error: "config: expected an object" };
+  const r = raw as Record<string, unknown>;
+  const c: Config = JSON.parse(JSON.stringify(DEFAULT_CONFIG));
+
+  if (r.profile !== undefined) {
+    if (!PROFILES.includes(r.profile as Profile)) return { ok: false, error: "config.profile: unknown profile" };
+    c.profile = r.profile as Profile;
+  }
+  if (r.baseRef !== undefined) {
+    const v = str(r.baseRef);
+    if (!v) return { ok: false, error: "config.baseRef: expected a non-empty string" };
+    c.baseRef = v;
+  }
+  for (const key of ["leanHost", "remoteRoot"] as const) {
+    if (r[key] === undefined) continue;
+    const v = str(r[key]);
+    if (!v) return { ok: false, error: "config." + key + ": expected a non-empty string" };
+    c[key] = v;
+  }
+  const bounded: Array<[keyof Config, number, number]> = [
+    ["concurrency", 1, 4],
+    ["maxTicks", 1, 2000],
+    ["deadlineHours", 1, 168],
+    ["tickBudgetMs", 60_000, 13 * 60 * 1000],
+    ["agentTimeoutMs", 30_000, 12 * 60 * 1000],
+  ];
+  for (const [key, lo, hi] of bounded) {
+    if (r[key] === undefined) continue;
+    const v = num(r[key], lo, hi);
+    if (v === null) return { ok: false, error: "config." + String(key) + ": expected an integer in " + lo + ".." + hi };
+    (c as unknown as Record<string, number>)[key as string] = v;
+  }
+  if (c.agentTimeoutMs >= c.tickBudgetMs) return { ok: false, error: "config: agentTimeoutMs must be below tickBudgetMs" };
+
+  const mergeObj = (key: "attempts" | "model" | "commands", target: Record<string, unknown>) => {
+    const v = r[key];
+    if (v === undefined) return null;
+    if (typeof v !== "object" || v === null) return "config." + key + ": expected an object";
+    for (const [k, val] of Object.entries(v as Record<string, unknown>)) {
+      if (!(k in target)) return "config." + key + "." + k + ": unknown key";
+      if (typeof val !== "string" || val.trim() === "") return "config." + key + "." + k + ": expected a non-empty string";
+      target[k] = val;
+    }
+    return null;
+  };
+  for (const key of ["attempts", "model", "commands"] as const) {
+    const target = c[key] as unknown as Record<string, unknown>;
+    const err = mergeObj(key, target);
+    if (err) return { ok: false, error: err };
+    if (key === "attempts") {
+      for (const [k, v] of Object.entries(target)) {
+        const n = num(v, 1, 9);
+        if (n === null) return { ok: false, error: "config.attempts." + k + ": expected 1..9" };
+        target[k] = n;
+      }
+    }
+  }
+  if (r.axioms !== undefined) {
+    if (!Array.isArray(r.axioms) || r.axioms.some((a) => typeof a !== "string")) {
+      return { ok: false, error: "config.axioms: expected an array of strings" };
+    }
+    c.axioms = [...(r.axioms as string[])];
+  }
+  if (r.agentExtensions !== undefined) {
+    if (!Array.isArray(r.agentExtensions) || r.agentExtensions.some((a) => typeof a !== "string")) {
+      return { ok: false, error: "config.agentExtensions: expected an array of strings" };
+    }
+    c.agentExtensions = [...(r.agentExtensions as string[])];
+  }
+  return { ok: true, config: c };
+}

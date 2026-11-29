@@ -1,0 +1,37 @@
+{
+  "name": "pi-orchestrator",
+  "version": "1.0.0",
+  "type": "module",
+  "private": false,
+  "description": "Deterministic pi-fabric pipeline: requirement -> Lean spec -> proof -> anti-tamper -> review -> merge",
+  "engines": {
+    "node": ">=22"
+  },
+  "pi": {
+    "extensions": [
+      "./dist/extension/index.js"
+    ]
+  },
+  "exports": {
+    ".": "./dist/extension/index.js"
+  },
+  "files": [
+    "dist/",
+    "prompts/",
+    "AGENTS.md"
+  ],
+  "scripts": {
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "vitest run",
+    "build": "tsc -p tsconfig.build.json && node scripts/build.mjs"
+  },
+  "dependencies": {
+    "pi-fabric": "^0.140.0"
+  },
+  "devDependencies": {
+    "@types/node": "^24.3.0",
+    "typescript": "^5.9.2",
+    "vitest": "^3.2.4",
+    "esbuild": "^0.25.9"
+  }
+}

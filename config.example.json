@@ -1,0 +1,29 @@
+{
+  "profile": "lean-proof",
+  "baseRef": "main",
+  "leanHost": "lean",
+  "remoteRoot": "/home/almakael/pipe",
+  "concurrency": 2,
+  "tickBudgetMs": 720000,
+  "agentTimeoutMs": 540000,
+  "model": {
+    "spec": "deepseek/deepseek-flash",
+    "review": "deepseek/deepseek-flash",
+    "prover": "deepseek/deepseek-flash"
+  },
+  "commands": {
+    "build": "lake build -j2",
+    "checkFile": "lake env lean",
+    "lint": "lean-fmt",
+    "localBuild": "npm run typecheck",
+    "localTest": "npm test"
+  },
+  "axioms": [
+    "propext",
+    "Classical.choice",
+    "Quot.sound"
+  ],
+  "agentExtensions": [
+    "donsetch"
+  ]
+}
