@@ -14,6 +14,7 @@ type AgentRequest = {
   worktree?: boolean;
   writableRoots?: string[];
   readOnly?: boolean;
+  shell?: "deny" | "unconfined";
   schema?: unknown;
   systemPrompt?: string;
   skills?: string[];
