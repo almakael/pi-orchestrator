@@ -37,6 +37,13 @@ describe("gate declarations", () => {
   });
 });
 
+describe("conformance gate", () => {
+  it("is declared for every stage of the self-improvement profile", () => {
+    expect(shellGates("ts-code", "proof").map((g) => g.name)).toContain("conformance");
+    expect(shellGates("ts-code", "postMerge").map((g) => g.name)).toContain("conformance");
+  });
+});
+
 describe("judgeProbe", () => {
   it("is red when the probe compiles", () => {
     expect(judgeProbe({ exitCode: 0, output: "" }).verdict).toBe("red");

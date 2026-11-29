@@ -91,11 +91,20 @@ const tsTest: ShellGate = {
   command: () => "npm test",
 };
 
+const tsConformance: ShellGate = {
+  name: "conformance",
+  risk: "hard",
+  where: "local",
+  timeoutMs: 300_000,
+  // The Lean model and the TypeScript table must agree; the proofs are worthless otherwise.
+  command: () => "npm run -s conformance",
+};
+
 const GATES: Record<Profile, Partial<Record<"spec" | "proof" | "antiTamper" | "postMerge", ShellGate[]>>> = {
   "lean-proof": { spec: [probeNotTrivial, specTypecheck], proof: [proofTypecheck, lintGate], antiTamper: [fullBuild], postMerge: [fullBuild, anchorsRun] },
   "lean-research": { spec: [probeNotTrivial, specTypecheck], proof: [proofTypecheck, lintGate], antiTamper: [fullBuild], postMerge: [fullBuild, anchorsRun] },
   equivalence: { proof: [proofTypecheck], antiTamper: [fullBuild], postMerge: [fullBuild] },
-  "ts-code": { proof: [tsTypecheck], antiTamper: [tsTest], postMerge: [tsTypecheck, tsTest] },
+  "ts-code": { proof: [tsTypecheck, tsConformance], antiTamper: [tsTest], postMerge: [tsTypecheck, tsTest, tsConformance] },
 };
 
 export function shellGates(profile: Profile, stage: "spec" | "proof" | "antiTamper" | "postMerge"): ShellGate[] {
