@@ -516,7 +516,8 @@ async function tick(state: RunState, cfg: Config, home: string): Promise<TickOut
 
   if (stage === "merge") {
     const repo = state.repo;
-    const merged = await sh("git -C " + q(repo) + " merge --no-ff -q -m " + q("merge " + state.branch + " (" + item.id + ")") + " " + q(state.branch), 120_000);
+    // -c identity: a bare repo or a fresh server has no user.name, and merge refuses to commit without it.
+    const merged = await sh("git -C " + q(repo) + " -c user.name=pi-orchestrator -c user.email=pipe@localhost merge --no-ff -q -m " + q("merge " + state.branch + " (" + item.id + ")") + " " + q(state.branch), 120_000);
     if (merged.exitCode !== 0) {
       await sh("git -C " + q(repo) + " merge --abort", 60_000);
       move(state, item, "fail", "merge conflict");
