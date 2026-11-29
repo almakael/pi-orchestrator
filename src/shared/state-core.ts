@@ -49,7 +49,7 @@ export function findItem(state: RunState, id: string): Item | undefined {
 
 /** Next item that can progress: not finished, not parked on an open question. */
 export function nextReadyItem(state: RunState): Item | undefined {
-  const parked = new Set(openQuestions(state).map((q) => q.item).filter((x): x is string => typeof x === "string"));
+  const parked = new Set(openQuestions(state).map((q) => q.item).filter((x) => typeof x === "string"));
   return state.items.find((i) => !["done", "escalated", "blocked", "cancelled"].includes(i.status) && !parked.has(i.id));
 }
 
