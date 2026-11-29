@@ -1,5 +1,5 @@
 import { createRun, digestOf, loadState, saveState } from "../src/node/state-io.js";
-import { layout, makeItem, nextReadyItem, overlaps, parseStatus, sharedClaims, stepItem } from "../src/shared/state-core.js";
+import { layout, makeItem, nextReadyItem, overlaps, parseStatus, repairClaims, sharedClaims, stepItem } from "../src/shared/state-core.js";
 import { mkdtemp, mkdir, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -14,6 +14,18 @@ describe("file ownership", () => {
       { id: "b", files: ["Demo/Basic.lean", "Spec/B.lean"] },
     ]);
     expect(shared).toEqual([{ path: "Demo/Basic.lean", ids: ["a", "b"] }]);
+  });
+
+  it("repairs a shared claim onto its first owner and leaves everything else alone", () => {
+    const out = repairClaims([
+      { id: "a", files: ["Demo/Basic.lean", "Spec/"] },
+      { id: "b", files: ["Demo/Basic.lean", "Spec/B.lean"] },
+    ]);
+    expect(out.items).toEqual([
+      { id: "a", files: ["Demo/Basic.lean", "Spec/"] },
+      { id: "b", files: ["Spec/B.lean"] },
+    ]);
+    expect(out.notes).toEqual([{ path: "Demo/Basic.lean", keeper: "a" }]);
   });
 
   it("ignores directory hints and disjoint claims", () => {
