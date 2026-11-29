@@ -49,17 +49,25 @@ spec -> specReview -> proof -> antiTamper -> codeReview -> merge -> postMerge
 - Agents that write Lean run with `shell: "unconfined"` because they must call `lake` to iterate. Confinement is
   not the guarantee here; the restore-plus-rebuild gate is, and it holds regardless of what the agent ran.
 
-## Roadmap that is deliberately deferred
+## The deterministic core, checked in Lean
 
-After the first green end-to-end run on `fixtures/lean-demo`, formalize the deterministic core in Lean and wire it in:
+- `lean/Pipe/Model.lean` - `apply : Status -> Event -> Nat -> Bool -> Option Status -> Out`, mirroring
+  `src/shared/transitions.ts` one-to-one, plus `isTerminal`, `retryTarget`, `nextStatus`.
+- `lean/Pipe/Proofs.lean` - six theorems, each a closed computation over all 13 statuses x 6 events, so
+  `decide` makes the kernel check every pair: terminal states absorb everything but a targeted resume,
+  a failure costs exactly one attempt, zero attempts escalate, a repeated failure escalates, a new item
+  enters at `spec` and never later, and failures return to the stage that owns them.
+- `lean/Pipe/Conformance.lean` + `scripts/conformance.mjs` - `npm run -s conformance` builds the Lean model,
+  prints 468 rows (13 statuses x 6 events x 3 attempt counts x repeated yes/no) and diffs them against the
+  TypeScript `apply`. Build first: `--run` imports the `.olean`, so a stale build would compare old code.
+- `npm run verify` = build + unit tests + conformance. The `ts-code` profile runs `conformance` as a hard gate
+  in `proof` and `postMerge`, so the pipeline cannot edit its own state machine into disagreement with the proofs.
 
-- `lean/Pipe/Core.lean` - `step : State -> Event -> State`, `ORDER`, `retryTarget`, mirroring `src/shared/transitions.ts`.
-- `lean/Pipe/Theorems.lean` - no forward move on failure, attempts strictly decrease, terminal states absorb advance,
-  resume never returns past the current stage, the same failure twice escalates.
-- `lean/Pipe/Emit.lean` - `#eval` writes `transitions.json` for every status x event x attempts.
-- `tests/conformance.test.ts` - exhaustive: the TS `apply()` equals `transitions.json`.
+The conformance harness earns its keep: the first run found a real divergence (a failure from `new` went to
+`proof` in the model and to `spec` in TypeScript). Fix the TypeScript or the model, never the test.
 
-The honest limit stays written down: the proofs cover the transition table, not the shell gates, the models, git or the runtime.
+The honest limit stays written down: the proofs cover the transition table, not the shell gates, the models, git
+or the runtime, and `decide` checks the enumerated domain, not a symbolic `forall`.
 
 ## What not to add
 
