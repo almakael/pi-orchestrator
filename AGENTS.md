@@ -58,9 +58,12 @@ spec -> specReview -> proof -> antiTamper -> codeReview -> merge -> postMerge
   exactly one attempt for any count `n + 1`, zero attempts escalate, a repeated failure escalates,
   a new item enters at `spec`, failures return to the stage that owns them, and advancing never stays
   in place (so the stage chain cannot loop).
+- `lean/Pipe/Item.lean` - `stepItem`, the item-level composition that `move()` in the program calls:
+  which counter a stage charges, one attempt per failure, escalate at the limit, escalate on a repeated
+  failure, clear `blockedBy` when advancing. The TypeScript side is `stepItem` in `src/shared/state-core.ts`.
 - `lean/Pipe/Conformance.lean` + `scripts/conformance.mjs` - `npm run -s conformance` builds the Lean model,
-  prints 468 rows (13 statuses x 6 events x 3 attempt counts x repeated yes/no) and diffs them against the
-  TypeScript `apply`. Build first: `--run` imports the `.olean`, so a stale build would compare old code.
+  prints 2340 rows: single transitions, 12-step walks where the counter carries over, and item steps
+  where attempts, escalation and `blockedBy` meet. Every row is diffed against TypeScript. Build first: `--run` imports the `.olean`, so a stale build would compare old code.
 - `npm run verify` = build + unit tests + conformance. The `ts-code` profile runs `conformance` as a hard gate
   in `proof` and `postMerge`, so the pipeline cannot edit its own state machine into disagreement with the proofs.
 
@@ -69,6 +72,12 @@ The conformance harness earns its keep: the first run found a real divergence (a
 
 The honest limit stays written down: the proofs cover the transition table, not the shell gates, the models, git
 or the runtime, and the conformance grid is finite even though the theorems are not.
+
+## Gate registry
+
+`NO_SHELL_GATES` names the stages that deliberately have no shell gate per profile, with a reason. A test
+demands, for every (profile, stage) pair, either a reason or a non-empty list containing a hard gate, and
+unique gate names. It checks declarations, not effectiveness: a gate that always passes is still a gate.
 
 ## What not to add
 
