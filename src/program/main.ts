@@ -544,7 +544,14 @@ async function tick(state: RunState, cfg: Config, home: string): Promise<TickOut
   if (stage === "merge") {
     const repo = state.repo;
     // -c identity: a bare repo or a fresh server has no user.name, and merge refuses to commit without it.
-    const merged = await sh("git -C " + q(repo) + " -c user.name=pi-orchestrator -c user.email=pipe@localhost merge --no-ff -q -m " + q("merge " + branchOf(state, item) + " (" + item.id + ")") + " " + q(branchOf(state, item)), 120_000);
+    const mergeCmd = "git -C " + q(repo) + " -c user.name=pi-orchestrator -c user.email=pipe@localhost merge --no-ff -q -m "
+      + q("merge " + branchOf(state, item) + " (" + item.id + ")") + " " + q(branchOf(state, item));
+    // Two runs may merge at the same moment: git refuses with index.lock, which is a wait, not a conflict.
+    let merged = await sh(mergeCmd, 120_000);
+    for (let attempt = 0; attempt < 3 && merged.exitCode !== 0 && /index\.lock|another git process/i.test(merged.output); attempt++) {
+      await sh("sleep " + (1 + attempt), 10_000);
+      merged = await sh(mergeCmd, 120_000);
+    }
     if (merged.exitCode !== 0) {
       await sh("git -C " + q(repo) + " merge --abort", 60_000);
       move(state, item, "fail", "merge conflict");

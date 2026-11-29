@@ -14,6 +14,8 @@ interface World {
   probeBody: string;
   trivialProbe: boolean;
   tamper: boolean;
+  /** Number of merge attempts that should fail with an index.lock, as a second run would cause. */
+  mergeLocked: number;
 }
 
 const STATE_PATH = "/repo/.pi/pipe/runs/r-1/state.json";
@@ -53,6 +55,7 @@ function world(over: Partial<World> = {}): World {
     probeBody: "theorem add_zero' : (0 : Nat) + 2 = 2 := by simp\n",
     trivialProbe: false,
     tamper: false,
+    mergeLocked: 0,
     ...over,
   };
 }
@@ -62,6 +65,14 @@ function shell(w: World, command: string): { exitCode: number; output: string } 
   const is = (needle: string) => command.includes(needle);
   if (is("test -d") && is("&& echo present")) return { exitCode: 0, output: "present" };
   if (is("worktree add") || is("rev-parse HEAD")) return { exitCode: 0, output: "commit123" };
+  if (is("merge --no-ff")) {
+    if (w.mergeLocked > 0) {
+      w.mergeLocked -= 1;
+      return { exitCode: 1, output: "fatal: Unable to create '.git/index.lock': File exists. Another git process seems to be running" };
+    }
+    return { exitCode: 0, output: "" };
+  }
+  if (is("sleep ")) return { exitCode: 0, output: "" };
   if (is("checkout") && is("--")) return w.tamper ? { exitCode: 1, output: "error: pathspec did not match" } : { exitCode: 0, output: "" };
   if (is("status --porcelain")) {
     const files = ["Spec/Item.lean", "Spec/Item.Probe.lean", "Spec/Anchors.lean", "Proo/Item.lean"];
@@ -151,6 +162,20 @@ describe("pipeline program", () => {
       return seen;
     };
     expect(await trace()).toEqual(await trace());
+  });
+
+  it("waits out a concurrent merge instead of calling it a conflict", async () => {
+    const code = await bundle();
+    const w = world({ mergeLocked: 2 });
+    let action = "start";
+    for (let i = 0; i < 12; i++) {
+      const out = await run(code, w, action);
+      action = "tick";
+      w.state = JSON.parse(w.files.get(STATE_PATH)!) as RunState;
+      if (!out.nextTick) break;
+    }
+    expect(w.state.items[0]!.status).toBe("done");
+    expect(w.commands.filter((c) => c.includes("merge --no-ff")).length).toBe(3);
   });
 
   it("rejects a trivia statement and eventually escalates", async () => {
