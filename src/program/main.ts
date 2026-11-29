@@ -35,8 +35,17 @@ async function writeText(file: string, text: string): Promise<void> {
   await pi.write({ path: file, text });
 }
 
-function worktree(state: RunState): string {
-  return state.repo + "/.pi/pipe/work/" + state.run;
+function slug(id: string): string {
+  return id.replace(/[^A-Za-z0-9._-]+/g, "-");
+}
+
+/** One worktree and one branch per item: two items never share a checkout. */
+function worktree(state: RunState, item: Item): string {
+  return state.repo + "/.pi/pipe/work/" + state.run + "/" + slug(item.id);
+}
+
+function branchOf(state: RunState, item: Item): string {
+  return "pipe/" + state.run + "/" + slug(item.id);
 }
 
 async function loadConfig(repo: string): Promise<Config> {
@@ -59,42 +68,42 @@ async function event(runDir: string, payload: Record<string, unknown>): Promise<
   await sh("cat >> " + q(runDir + "/events.ndjson") + " <<'PIPE_EOF'\n" + line + "PIPE_EOF", 15_000);
 }
 
-async function ensureWorktree(state: RunState): Promise<{ ok: boolean; detail: string }> {
-  const dir = worktree(state);
+async function ensureWorktree(state: RunState, item: Item): Promise<{ ok: boolean; detail: string }> {
+  const dir = worktree(state, item);
   const probe = await sh("test -d " + q(dir) + " && echo present", 15_000);
   if (probe.output.includes("present")) return { ok: true, detail: "worktree present" };
   const created = await sh(
-    "git -C " + q(state.repo) + " worktree add -b " + q(state.branch) + " " + q(dir) + " " + q(state.baseRef),
+    "git -C " + q(state.repo) + " worktree add -b " + q(branchOf(state, item)) + " " + q(dir) + " " + q(state.baseRef),
     120_000,
   );
   return { ok: created.exitCode === 0, detail: tail(created.output) };
 }
 
 /** Mirror the branch to leanHost and reset the remote worktree to it. One ssh round trip. */
-async function syncRemote(state: RunState, cfg: Config): Promise<{ ok: boolean; detail: string }> {
+async function syncRemote(state: RunState, item: Item, cfg: Config): Promise<{ ok: boolean; detail: string }> {
   if (isLocalLean(cfg)) return { ok: true, detail: "local lean" };
   const repoName = state.repo.replace(/[\\\\/]+$/, "").split(/[\\\\/]/).pop() ?? "repo";
   const mirror = cfg.remoteRoot + "/" + repoName + ".git";
-  const rwt = cfg.remoteRoot + "/work/" + state.run;
-  const pushed = await sh("git -C " + q(worktree(state)) + " push --force " + q(cfg.leanHost + ":" + mirror) + " " + q(state.branch), 180_000);
+  const rwt = cfg.remoteRoot + "/work/" + state.run + "/" + slug(item.id);
+  const pushed = await sh("git -C " + q(worktree(state, item)) + " push --force " + q(cfg.leanHost + ":" + mirror) + " " + q(branchOf(state, item)), 180_000);
   if (pushed.exitCode !== 0) return { ok: false, detail: "push failed: " + tail(pushed.output) };
   const sync = [
     "mkdir -p " + q(cfg.remoteRoot + "/work"),
     "if [ -d " + q(rwt) + " ]; then git -C " + q(rwt) + " fetch --quiet origin && git -C " + q(rwt) + " reset --hard --quiet FETCH_HEAD; "
-      + "else git clone --quiet --branch " + q(state.branch) + " " + q(mirror) + " " + q(rwt) + "; fi",
+      + "else git clone --quiet --branch " + q(branchOf(state, item)) + " " + q(mirror) + " " + q(rwt) + "; fi",
   ].join(" && ");
   const done = await remote(cfg, sync, 300_000);
   return { ok: done.exitCode === 0, detail: done.exitCode === 0 ? "remote synced" : tail(done.output) };
 }
 
-async function runGate(gate: ShellGate, vars: GateVars, cfg: Config, state: RunState): Promise<GateResult> {
+async function runGate(gate: ShellGate, vars: GateVars, cfg: Config, state: RunState, item: Item): Promise<GateResult> {
   const command = gate.command(vars);
   if (gate.where === "remote") {
-    const synced = await syncRemote(state, cfg);
+    const synced = await syncRemote(state, item, cfg);
     if (!synced.ok) return { name: gate.name, risk: gate.risk, verdict: "red", detail: synced.detail };
   }
   // Gates read the worktree, never the caller's cwd: both modes cd first.
-  const dir = isLocalLean(cfg) ? worktree(state) : cfg.remoteRoot + "/work/" + state.run;
+  const dir = isLocalLean(cfg) ? worktree(state, item) : cfg.remoteRoot + "/work/" + state.run + "/" + slug(item.id);
   const result = await sh("cd " + q(dir) + " && " + command, gate.timeoutMs);
   const verdict = gate.name === "probe_not_trivial" ? judgeProbe(result) : judgeShell(result, gate.expect ?? "pass");
   return { name: gate.name, risk: gate.risk, verdict: verdict.verdict, detail: verdict.detail };
@@ -103,7 +112,7 @@ async function runGate(gate: ShellGate, vars: GateVars, cfg: Config, state: RunS
 function gateVars(state: RunState, item: Item, cfg: Config): GateVars {
   const files = layout(item.files);
   return {
-    repo: worktree(state),
+    repo: worktree(state, item),
     specFiles: files.spec,
     proofFiles: files.proof,
     anchors: files.anchors ?? "",
@@ -114,9 +123,9 @@ function gateVars(state: RunState, item: Item, cfg: Config): GateVars {
   };
 }
 
-async function stageGates(profile: Config["profile"], stage: "spec" | "proof" | "antiTamper" | "postMerge", vars: GateVars, cfg: Config, state: RunState): Promise<GateResult[]> {
+async function stageGates(profile: Config["profile"], stage: "spec" | "proof" | "antiTamper" | "postMerge", vars: GateVars, cfg: Config, state: RunState, item: Item): Promise<GateResult[]> {
   const out: GateResult[] = [];
-  for (const gate of shellGates(profile, stage)) out.push(await runGate(gate, vars, cfg, state));
+  for (const gate of shellGates(profile, stage)) out.push(await runGate(gate, vars, cfg, state, item));
   return out;
 }
 
@@ -191,17 +200,17 @@ async function question(state: RunState, item: Item, text: string, fallback: str
   item.blockedBy = [id];
 }
 
-async function commit(state: RunState, message: string): Promise<{ ok: boolean; sha: string; detail: string }> {
-  const dir = worktree(state);
+async function commit(state: RunState, item: Item, message: string): Promise<{ ok: boolean; sha: string; detail: string }> {
+  const dir = worktree(state, item);
   await sh("git -C " + q(dir) + " add -A", 60_000);
   const c = await sh("git -C " + q(dir) + " -c user.name=pi-orchestrator -c user.email=pipe@localhost commit -q -m " + q(message), 60_000);
   const sha = await sh("git -C " + q(dir) + " rev-parse HEAD", 15_000);
   return { ok: c.exitCode === 0, sha: sha.output.trim(), detail: tail(c.output) };
 }
 
-async function changed(state: RunState): Promise<string[]> {
+async function changed(state: RunState, item: Item): Promise<string[]> {
   // -uall: without it git collapses a new directory into one entry and the gates never see the probe.
-  const out = await sh("git -C " + q(worktree(state)) + " status --porcelain -uall", 30_000);
+  const out = await sh("git -C " + q(worktree(state, item)) + " status --porcelain -uall", 30_000);
   return parseStatus(out.output);
 }
 
@@ -248,7 +257,7 @@ async function specVerdict(state: RunState, cfg: Config, item: Item, specSource:
     model: cfg.model.review,
     tools: ["read", "grep", "find", "ls"],
     readOnly: true,
-    cwd: worktree(state),
+    cwd: worktree(state, item),
     timeoutMs: Math.min(cfg.agentTimeoutMs, 240_000),
     schema: {
       type: "object",
@@ -283,7 +292,7 @@ async function changeVerdict(state: RunState, cfg: Config, item: Item, diff: str
     model: cfg.model.review,
     tools: ["read", "grep", "find", "ls"],
     readOnly: true,
-    cwd: worktree(state),
+    cwd: worktree(state, item),
     timeoutMs: Math.min(cfg.agentTimeoutMs, 240_000),
     schema: {
       type: "object",
@@ -374,7 +383,7 @@ async function tick(state: RunState, cfg: Config, home: string): Promise<TickOut
     return { status: "progress", report: reportLine(state, item, "tick budget spent, continuing next tick"), questions: [], nextTick: true };
   }
 
-  const ready = await ensureWorktree(state);
+  const ready = await ensureWorktree(state, item);
   if (!ready.ok) {
     await question(state, item, "worktree could not be created: " + ready.detail, "retry");
     return { status: "waiting_human", report: reportLine(state, item, "worktree failed"), questions: openQuestions(state), nextTick: false };
@@ -390,9 +399,9 @@ async function tick(state: RunState, cfg: Config, home: string): Promise<TickOut
       name: "spec-" + item.id,
       model: cfg.model.spec,
       tools: ["read", "grep", "find", "ls", "write", "edit", "bash"],
-      writableRoots: [worktree(state)],
+      writableRoots: [worktree(state, item)],
       shell: "unconfined",
-      cwd: worktree(state),
+      cwd: worktree(state, item),
       timeoutMs: cfg.agentTimeoutMs,
       schema: {
         type: "object",
@@ -412,13 +421,13 @@ async function tick(state: RunState, cfg: Config, home: string): Promise<TickOut
       move(state, item, "fail", "spec agent failed: " + (result.error ?? result.status));
       return { status: "progress", report: reportLine(state, item, "spec agent failed"), questions: openQuestions(state), nextTick: !("escalated" === item.status) };
     }
-    item.files = [...new Set([...(await changed(state)), ...value.specFiles])].sort();
+    item.files = [...new Set([...(await changed(state, item)), ...value.specFiles])].sort();
     const specLayout = layout(item.files);
     item.digests.anchorsPath = specLayout.anchors ?? "";
     item.digests.probeFile = specLayout.probe ?? "";
     const declared = value.specFiles.every((f) => item.files.includes(f));
-    const specSource = (await Promise.all(value.specFiles.map((f) => readText(worktree(state) + "/" + f).catch(() => "")))).join("\n");
-    const probeSource = await readText(worktree(state) + "/" + value.probeFile).catch(() => "");
+    const specSource = (await Promise.all(value.specFiles.map((f) => readText(worktree(state, item) + "/" + f).catch(() => "")))).join("\n");
+    const probeSource = await readText(worktree(state, item) + "/" + value.probeFile).catch(() => "");
     const theorems = extractTheorems(specSource);
     const pure: GateResult[] = [
       { name: "statements_present", risk: "hard", verdict: theorems.length > 0 ? "green" : "red", detail: theorems.length + " statement(s)" },
@@ -427,7 +436,7 @@ async function tick(state: RunState, cfg: Config, home: string): Promise<TickOut
       { name: "probe_declared", risk: "hard", verdict: specLayout.probe !== null ? "green" : "red", detail: specLayout.probe ?? "no Spec/<Name>.Probe.lean" },
       { name: "files_declared", risk: "hard", verdict: declared ? "green" : "red", detail: declared ? "" : "agent named files it did not write" },
     ];
-    const shell = await stageGates(cfg.profile, "spec", gateVars(state, item, cfg), cfg, state);
+    const shell = await stageGates(cfg.profile, "spec", gateVars(state, item, cfg), cfg, state, item);
     const gates = [...pure, ...shell];
     record(item, gates);
     item.assumptions = value.assumptions ?? [];
@@ -440,7 +449,7 @@ async function tick(state: RunState, cfg: Config, home: string): Promise<TickOut
     if (blocked) {
       return { status: "waiting_human", report: reportLine(state, item, "spec needs answers"), questions: openQuestions(state), nextTick: false };
     }
-    const c = await commit(state, "spec(" + item.id + "): " + item.title);
+    const c = await commit(state, item, "spec(" + item.id + "): " + item.title);
     item.digests.spec = digest(specSource);
     item.digests.specCommit = c.sha;
     move(state, item, "advance");
@@ -448,7 +457,7 @@ async function tick(state: RunState, cfg: Config, home: string): Promise<TickOut
   }
 
   if (stage === "specReview") {
-    const specSource = (await Promise.all(item.files.map((f) => readText(worktree(state) + "/" + f).catch(() => "")))).join("\n");
+    const specSource = (await Promise.all(item.files.map((f) => readText(worktree(state, item) + "/" + f).catch(() => "")))).join("\n");
     const choice = await specVerdict(state, cfg, item, specSource);
     record(item, [{ name: "spec_review", risk: "soft", verdict: choice === "accept" ? "green" : "red", detail: choice }]);
     if (choice === "accept") {
@@ -461,30 +470,30 @@ async function tick(state: RunState, cfg: Config, home: string): Promise<TickOut
 
   if (stage === "proof") {
     const tpl = await prompt(home, "prover");
-    const specSource = (await Promise.all(item.files.map((f) => readText(worktree(state) + "/" + f).catch(() => "")))).join("\n");
+    const specSource = (await Promise.all(item.files.map((f) => readText(worktree(state, item) + "/" + f).catch(() => "")))).join("\n");
     const result = await agents.run({
       task: promptBody(tpl, { requirement: state.requirement, item: item.title, spec: specSource.slice(0, 8000), failure: item.lastFailure ?? "" }),
       name: "prover-" + item.id,
       model: cfg.model.prover,
       tools: ["read", "grep", "find", "ls", "write", "edit", "bash"],
-      writableRoots: [worktree(state)],
+      writableRoots: [worktree(state, item)],
       shell: "unconfined",
-      cwd: worktree(state),
+      cwd: worktree(state, item),
       timeoutMs: cfg.agentTimeoutMs,
     });
     if (result.status !== "completed") {
       move(state, item, "fail", "prover failed: " + (result.error ?? result.status));
       return { status: "progress", report: reportLine(state, item, "prover failed"), questions: openQuestions(state), nextTick: item.status !== "escalated" };
     }
-    item.files = [...new Set([...item.files, ...(await changed(state))])];
+    item.files = [...new Set([...item.files, ...(await changed(state, item))])];
     const vars2 = gateVars(state, item, cfg);
     const gates: GateResult[] = [];
-    gates.push(...(await stageGates(cfg.profile, "proof", vars2, cfg, state)));
+    gates.push(...(await stageGates(cfg.profile, "proof", vars2, cfg, state, item)));
     const specFiles = vars2.specFiles;
     if (specFiles.length > 0) {
-      const restored = await sh("git -C " + q(worktree(state)) + " checkout " + q(item.digests.specCommit ?? "HEAD") + " -- " + specFiles.map(q).join(" "), 60_000);
+      const restored = await sh("git -C " + q(worktree(state, item)) + " checkout " + q(item.digests.specCommit ?? "HEAD") + " -- " + specFiles.map(q).join(" "), 60_000);
       gates.push({ name: "spec_restored", risk: "hard", verdict: restored.exitCode === 0 ? "green" : "red", detail: tail(restored.output) });
-      const now = (await Promise.all(specFiles.map((f) => readText(worktree(state) + "/" + f).catch(() => "")))).join("\n");
+      const now = (await Promise.all(specFiles.map((f) => readText(worktree(state, item) + "/" + f).catch(() => "")))).join("\n");
       gates.push({ name: "spec_unchanged", risk: "hard", verdict: digest(now) === item.digests.spec ? "green" : "red", detail: "spec digest" });
     }
     if (cfg.profile !== "ts-code") {
@@ -498,13 +507,13 @@ async function tick(state: RunState, cfg: Config, home: string): Promise<TickOut
       move(state, item, "fail", red.name + ": " + red.detail);
       return { status: "progress", report: reportLine(state, item, "proof gate red: " + red.name), questions: openQuestions(state), nextTick: item.status !== "escalated" };
     }
-    await commit(state, "proof(" + item.id + "): " + item.title);
+    await commit(state, item, "proof(" + item.id + "): " + item.title);
     move(state, item, "advance");
     return { status: "progress", report: reportLine(state, item, "proof green"), questions: [], nextTick: true };
   }
 
   if (stage === "antiTamper") {
-    const gates = await stageGates(cfg.profile, "antiTamper", vars, cfg, state);
+    const gates = await stageGates(cfg.profile, "antiTamper", vars, cfg, state, item);
     record(item, gates);
     const red = hardRed(gates);
     if (red) {
@@ -516,7 +525,7 @@ async function tick(state: RunState, cfg: Config, home: string): Promise<TickOut
   }
 
   if (stage === "codeReview") {
-    const diff = await sh("git -C " + q(worktree(state)) + " diff " + q(state.baseRef) + " --stat=200", 120_000);
+    const diff = await sh("git -C " + q(worktree(state, item)) + " diff " + q(state.baseRef) + " --stat=200", 120_000);
     const verdict = await changeVerdict(state, cfg, item, diff.output);
     record(item, [
       { name: "review_scope", risk: "soft", verdict: verdict.outOfScope ? "red" : "green", detail: "outOfScope=" + verdict.outOfScope + " " + verdict.note },
@@ -535,14 +544,14 @@ async function tick(state: RunState, cfg: Config, home: string): Promise<TickOut
   if (stage === "merge") {
     const repo = state.repo;
     // -c identity: a bare repo or a fresh server has no user.name, and merge refuses to commit without it.
-    const merged = await sh("git -C " + q(repo) + " -c user.name=pi-orchestrator -c user.email=pipe@localhost merge --no-ff -q -m " + q("merge " + state.branch + " (" + item.id + ")") + " " + q(state.branch), 120_000);
+    const merged = await sh("git -C " + q(repo) + " -c user.name=pi-orchestrator -c user.email=pipe@localhost merge --no-ff -q -m " + q("merge " + branchOf(state, item) + " (" + item.id + ")") + " " + q(branchOf(state, item)), 120_000);
     if (merged.exitCode !== 0) {
       await sh("git -C " + q(repo) + " merge --abort", 60_000);
       move(state, item, "fail", "merge conflict");
       return { status: "progress", report: reportLine(state, item, "merge conflict"), questions: openQuestions(state), nextTick: item.status !== "escalated" };
     }
     state.merge.mergedInto = state.baseRef;
-    const post = await stageGates(cfg.profile, "postMerge", vars, cfg, state);
+    const post = await stageGates(cfg.profile, "postMerge", vars, cfg, state, item);
     record(item, post);
     const red = hardRed(post);
     if (red) {

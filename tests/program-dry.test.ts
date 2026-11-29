@@ -42,10 +42,10 @@ function world(over: Partial<World> = {}): World {
         "/pkg/prompts/" + name,
         readFileSync(new URL("../prompts/" + name, import.meta.url), "utf8"),
       ]),
-      ["/repo/.pi/pipe/work/r-1/Spec/Item.lean", "theorem add_zero' : (0 : Nat) + 2 = 2 := by sorry\n"],
-      ["/repo/.pi/pipe/work/r-1/Spec/Item.Probe.lean", "theorem add_zero' : (0 : Nat) + 2 = 2 := by simp\n"],
-      ["/repo/.pi/pipe/work/r-1/Spec/Anchors.lean", "#guard (0 + 2) = 2\n"],
-      ["/repo/.pi/pipe/work/r-1/Check.lean", "#print axioms add_zero'\n"],
+      ["/repo/.pi/pipe/work/r-1/t1/Spec/Item.lean", "theorem add_zero' : (0 : Nat) + 2 = 2 := by sorry\n"],
+      ["/repo/.pi/pipe/work/r-1/t1/Spec/Item.Probe.lean", "theorem add_zero' : (0 : Nat) + 2 = 2 := by simp\n"],
+      ["/repo/.pi/pipe/work/r-1/t1/Spec/Anchors.lean", "#guard (0 + 2) = 2\n"],
+      ["/repo/.pi/pipe/work/r-1/t1/Check.lean", "#print axioms add_zero'\n"],
     ]),
     commands: [],
     state,
@@ -129,6 +129,9 @@ describe("pipeline program", () => {
     expect(seen).toContain("proof");
     expect(seen).toContain("merge");
     expect(w.state.merge.mergedInto).toBe("main");
+    // Every item owns a checkout and a branch: no two items can share a working tree.
+    expect(w.commands.some((c) => c.includes("/work/r-1/t1/Spec/Item.lean"))).toBe(true);
+    expect(w.commands.some((c) => c.includes("merge") && c.includes("pipe/r-1/t1"))).toBe(true);
   });
 
   it("is deterministic: identical inputs give an identical transition trace", async () => {
