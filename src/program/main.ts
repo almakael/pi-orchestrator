@@ -1,6 +1,6 @@
 // The pipeline tick. Deterministic control flow; models only inside the four roles.
 import { parseConfig, type Config } from "../shared/config.js";
-import { judgeShell, shellGates, tail, type GateVars, type ShellGate } from "../shared/gates.js";
+import { judgeProbe, judgeShell, shellGates, tail, type GateVars, type ShellGate } from "../shared/gates.js";
 import { checkAxioms, checkProbes, extractTheorems, findAxioms, findSorry } from "../shared/leanstmt.js";
 import { apply } from "../shared/transitions.js";
 import { allDone, answerQuestion, digest, layout, nextReadyItem, openQuestions, parseStatus, reportLine } from "../shared/state-core.js";
@@ -93,8 +93,10 @@ async function runGate(gate: ShellGate, vars: GateVars, cfg: Config, state: RunS
     const synced = await syncRemote(state, cfg);
     if (!synced.ok) return { name: gate.name, risk: gate.risk, verdict: "red", detail: synced.detail };
   }
-  const result = await sh(command, gate.timeoutMs);
-  const verdict = judgeShell(result, gate.expect ?? "pass");
+  // Gates read the worktree, never the caller's cwd: both modes cd first.
+  const dir = isLocalLean(cfg) ? worktree(state) : cfg.remoteRoot + "/work/" + state.run;
+  const result = await sh("cd " + q(dir) + " && " + command, gate.timeoutMs);
+  const verdict = gate.name === "probe_not_trivial" ? judgeProbe(result) : judgeShell(result, gate.expect ?? "pass");
   return { name: gate.name, risk: gate.risk, verdict: verdict.verdict, detail: verdict.detail };
 }
 

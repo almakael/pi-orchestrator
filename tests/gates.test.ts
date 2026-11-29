@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { judgeShell, shellGates, tail } from "../src/shared/gates.js";
+import { judgeProbe, judgeShell, shellGates, tail } from "../src/shared/gates.js";
 
 describe("judgeShell", () => {
   it("reads the JSON verdict line", () => {
@@ -34,6 +34,21 @@ describe("gate declarations", () => {
     const [gate] = shellGates("lean-proof", "proof");
     const cmd = gate!.command({ repo: "/r", specFiles: ["Spec/A.lean"], proofFiles: ["Proo/A.lean"], anchors: "", probeFile: "", build: "lake build", checkFile: "lake env lean", lint: "lean-fmt" });
     expect(cmd).toContain("'Proo/A.lean'");
+  });
+});
+
+describe("judgeProbe", () => {
+  it("is red when the probe compiles", () => {
+    expect(judgeProbe({ exitCode: 0, output: "" }).verdict).toBe("red");
+  });
+
+  it("is green only when Lean rejected the proof", () => {
+    expect(judgeProbe({ exitCode: 1, output: "error: unsolved goals" }).verdict).toBe("green");
+  });
+
+  it("is red when the probe never ran", () => {
+    expect(judgeProbe({ exitCode: 1, output: "no such file or directory (error code: 2)" }).verdict).toBe("red");
+    expect(judgeProbe({ exitCode: 1, output: "unknown module prefix 'Demo'" }).verdict).toBe("red");
   });
 });
 

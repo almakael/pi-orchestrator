@@ -134,6 +134,15 @@ export function judgeShell(result: ShellResult, expect: "pass" | "fail" = "pass"
   return { verdict: wantGreen(result.exitCode === 0), detail: tail(result.output) };
 }
 
+const NOT_A_REJECTION = /no such file|unknown module|cannot find|invalid import|unknown constant/i;
+
+/** A probe is only evidence when Lean actually read it and refused the proof. */
+export function judgeProbe(result: ShellResult): Verdict {
+  if (result.exitCode === 0) return { verdict: "red", detail: "probe compiles: the statement is trivial" };
+  if (NOT_A_REJECTION.test(result.output)) return { verdict: "red", detail: "probe did not run: " + tail(result.output) };
+  return { verdict: "green", detail: "probe rejected the statement" };
+}
+
 export function tail(output: string, lines = 8): string {
   return output.trimEnd().split("\n").slice(-lines).join("\n").slice(-1500);
 }
