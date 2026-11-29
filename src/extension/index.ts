@@ -1,5 +1,5 @@
 // Thin control surface: commands, the tick chain, and one line per stage. No pipeline logic here.
-import { readFileSync } from "node:fs";
+import { appendFileSync, readFileSync } from "node:fs";
 import { readdir } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -122,6 +122,11 @@ async function chain(ctx: Ctx, runDir: string, action: string, answer?: { id: st
     answer = undefined;
     if (!out) return;
     ctx.ui.notify(out.report, out.status === "failed" ? "error" : "info");
+    try {
+      appendFileSync(path.join(runDir, "report.log"), out.status + " " + out.report + "\n");
+    } catch {
+      // a missing run dir is reported by the next tick, not here
+    }
     if (out.status === "waiting_human") {
       raiseQuestions(ctx, runDir, out.questions);
       return;
@@ -131,9 +136,11 @@ async function chain(ctx: Ctx, runDir: string, action: string, answer?: { id: st
   ctx.ui.notify("pipe: chain limit reached, use /pipe resume", "warn");
 }
 
-async function start(ctx: Ctx, runDir: string, action: string, answer?: { id: string; value: string }): Promise<void> {
+async function start(ctx: Ctx, runDir: string, action: string, answer?: { id: string; value: string }, wait = false): Promise<void> {
   chains.forEach((c) => (c.stopped = false));
-  void chain(ctx, runDir, action, answer).finally(() => chains.delete(runDir));
+  const running = chain(ctx, runDir, action, answer).finally(() => chains.delete(runDir));
+  if (wait) await running;
+  else void running;
 }
 
 export default function (pi: PiApi) {
@@ -146,6 +153,12 @@ export default function (pi: PiApi) {
       if (sub === "new") {
         const words = [...rest];
         let profile: Profile = "lean-proof";
+        let wait = false;
+        const waitAt = words.indexOf("--wait");
+        if (waitAt >= 0) {
+          wait = true;
+          words.splice(waitAt, 1);
+        }
         const flag = words.indexOf("--profile");
         if (flag >= 0) {
           const value = words[flag + 1] as Profile | undefined;
@@ -160,12 +173,12 @@ export default function (pi: PiApi) {
         }
         const requirement = words.join(" ").trim();
         if (!requirement) {
-          ctx.ui.notify("usage: /pipe new [--profile <p>] <requirement text>", "warn");
+          ctx.ui.notify("usage: /pipe new [--profile <p>] [--wait] <requirement text>", "warn");
           return;
         }
         const { runDir, state } = await createRun({ repo, requirement, profile, baseRef: projectBaseRef(repo) });
         ctx.ui.notify("pipe: started " + state.run + " (" + profile + ") in " + runDir, "info");
-        void start(ctx, runDir, "start");
+        await start(ctx, runDir, "start", undefined, wait);
         return;
       }
       if (sub === "status") {
