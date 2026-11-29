@@ -1,10 +1,10 @@
+import Pipe.Enums
+
 /-! The pipeline's state machine, as Lean sees it.
 
 Statuses and events come from Pipe/Enums.lean, which is generated from the TypeScript arrays, so this
 machine cannot silently describe an older set of stages. Every function below is total and exhaustive:
 adding a constructor is a compile error here, not a silent default. -/
-
-import Pipe.Enums
 
 namespace Pipe
 
