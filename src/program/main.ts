@@ -177,7 +177,12 @@ async function prompt(home: string, name: string): Promise<string> {
 }
 
 function promptBody(template: string, vars: Record<string, string>): string {
-  return template.replace(/\{\{(\w+)\}\}/g, (_m, k: string) => vars[k] ?? "");
+  let out = template;
+  for (const [key, value] of Object.entries(vars)) {
+    // Prompts use both {{ key }} and {{key}}; no regex, so the guest typechecker stays happy.
+    out = out.split("{{ " + key + " }}").join(value).split("{{" + key + "}}").join(value);
+  }
+  return out;
 }
 
 const SPEC_VERDICTS = ["accept", "too_weak", "wrong_meaning", "out_of_scope"] as const;
