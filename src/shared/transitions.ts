@@ -45,9 +45,7 @@ export function retryTarget(stage: Stage): Stage {
 
 export function nextStage(stage: Stage): Status {
   const i = STAGES.indexOf(stage);
-  const next = STAGES[i + 1];
-  // Written without a non-null assertion: Thales cannot parse `!`, and the explicit check is clearer anyway.
-  return next === undefined ? "done" : next;
+  return i === STAGES.length - 1 ? "done" : STAGES[i + 1]!;
 }
 
 export function apply(input: NextInput): NextResult {
