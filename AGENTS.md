@@ -79,6 +79,29 @@ or the runtime, and the conformance grid is finite even though the theorems are 
 demands, for every (profile, stage) pair, either a reason or a non-empty list containing a hard gate, and
 unique gate names. It checks declarations, not effectiveness: a gate that always passes is still a gate.
 
+## Thales: measured, not adopted
+
+Thales (`github.com/jessealama/thales`) compiles a pure subset of TypeScript to Lean. It was evaluated
+against `src/shared/transitions.ts` and `src/shared/state-core.ts` with v0.6 (Lean 4.33.0). It parses
+neither file as written and, once two constructs are removed, reports 30 distinct gaps:
+
+- no `Set`, no destructuring declarations, no `keyof`, no `typeof`, no object-spread typing;
+- no computed index access, no `for`/`while` loops, no mutation (`push`, `sort`);
+- no `Array.find`/`.includes`/`.every` on our shapes, no string `slice`/`trim`/`replace`/`padStart`;
+- TypeScript errors on `new Set`, `keyof Attempts`, and object spread produce `object`.
+
+That is ordinary TypeScript, so fitting these modules would mean rewriting the proven core into a
+dialect with no string methods and no loops, and keeping it that way. Not worth it: the conformance
+grid already catches drift in two seconds, and the proofs are parametric.
+
+Kept instead: `npm run -s subset` is a ratchet over those two files. It copies `src/shared` to a temp
+dir, strips `.js` from import specifiers (Node needs them, Thales does not), and fails when a *new*
+diagnostic key appears. `lean/subset-baseline.json` pins the current 30. An improvement prints a hint to
+run `--update`. It says "we did not drift further", never "this is formalizable today".
+
+Revisit if Thales gains `Set`, string methods and `Array.find`; then the same modules could be emitted
+instead of mirrored, and the mirror in `lean/Pipe/Model.lean` could be deleted.
+
 ## What not to add
 
 No openspec/tasks.md/checkboxes, no second structured-output layer, no web UI, no daemon, no
