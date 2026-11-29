@@ -7,7 +7,7 @@ const repoRoot = fileURLToPath(new URL("..", import.meta.url));
 execFileSync("npx", ["tsc", "-p", "tsconfig.build.json"], { cwd: repoRoot, stdio: ["ignore", "ignore", "inherit"] });
 const { STATUSES } = await import("../dist/shared/types.js");
 const { EVENTS, apply } = await import("../dist/shared/transitions.js");
-const { stepItem } = await import("../dist/shared/state-core.js");
+const { stepItem, overlaps, sharedClaims, repairClaims } = await import("../dist/shared/state-core.js");
 
 // Two implementations of one machine: the TypeScript one that runs and the Lean one that is proved
 // about. Rows are compared as text in the same order on both sides. The status and event lists are
@@ -71,6 +71,21 @@ for (const status of STATUSES) {
       }
     }
   }
+}
+
+const claimGrid = [["Spec/A.lean"], ["Spec/A.lean", "Demo/Basic.lean"], ["Demo/Basic.lean", "Spec/"]];
+const plans = [
+  [{ id: "a", files: ["Spec/A.lean"] }, { id: "b", files: ["Demo/Basic.lean"] }],
+  [{ id: "a", files: ["Spec/A.lean"] }, { id: "b", files: ["Spec/A.lean", "Demo/Basic.lean"] }],
+  [{ id: "a", files: ["Spec/"] }, { id: "b", files: ["Spec/"] }],
+];
+const join = (xs) => xs.join(",");
+const planText = (items) => items.map((it) => it.id + ":" + join(it.files)).join(";");
+for (const a of claimGrid) for (const b of claimGrid) tsRows.push(`ov|${join(a)}|${join(b)} -> ${join(overlaps(a, b))}`);
+for (const plan of plans) {
+  const shared = sharedClaims(plan);
+  tsRows.push(`sh|${planText(plan)} -> ${shared.map((s) => s.path + ":" + join(s.ids)).join(";")}`);
+  tsRows.push(`rp|${planText(plan)} -> ${planText(repairClaims(plan).items)}`);
 }
 
 const leanDir = fileURLToPath(new URL("../lean", import.meta.url));

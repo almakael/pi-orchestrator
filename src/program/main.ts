@@ -3,7 +3,7 @@ import { parseConfig, type Config } from "../shared/config.js";
 import { judgeProbe, judgeShell, shellGates, tail, type GateVars, type ShellGate } from "../shared/gates.js";
 import { checkAxioms, checkProbes, extractTheorems, findAxioms, findSorry } from "../shared/leanstmt.js";
 import { apply } from "../shared/transitions.js";
-import { allDone, answerQuestion, digest, layout, nextReadyItem, openQuestions, overlaps, parseStatus, reportLine, sharedClaims, stepItem } from "../shared/state-core.js";
+import { allDone, answerQuestion, digest, layout, nextReadyItem, openQuestions, overlaps, parseStatus, repairClaims, reportLine, stepItem } from "../shared/state-core.js";
 import type { GateResult, Item, RunState, Stage, TickOutput } from "../shared/types.js";
 
 const START = Date.now();
@@ -359,14 +359,19 @@ async function plan(state: RunState, cfg: Config, home: string): Promise<TickOut
   }
   const first = state.items[0]!;
   first.assumptions = value.assumptions ?? [];
-  // A shared claim is repaired here, not at merge time: the first item by id keeps the file.
-  for (const shared of sharedClaims(state.items)) {
-    const keeper = shared.ids[0]!;
-    for (const it of state.items) {
-      if (it.id !== keeper) it.files = it.files.filter((f) => f !== shared.path);
+  // A shared claim is repaired here, not at merge time: the first item in plan order keeps the file.
+  // The loser gets a visible red gate, so "this item lost a file" is never silent.
+  const before = new Map(state.items.map((x) => [x.id, x.files]));
+  const repaired = repairClaims(state.items);
+  for (const it of repaired.items) {
+    const item = state.items.find((x) => x.id === it.id)!;
+    const lost = (before.get(it.id) ?? []).filter((f) => !it.files.includes(f));
+    item.files = it.files;
+    if (lost.length > 0) {
+      item.gates["claims_shared"] = { name: "claims_shared", risk: "hard", verdict: "red", detail: lost.join(", ") };
     }
-    first.assumptions.push("shared claim kept by " + keeper + ": " + shared.path);
   }
+  for (const note of repaired.notes) first.assumptions.push("shared claim kept by " + note.keeper + ": " + note.path);
   const blocked = await absorbQuestions(state, first, cfg, value.questions ?? []);
   await event(input.runDir, { kind: "plan", items: state.items.length, assumptions: first.assumptions });
   return {

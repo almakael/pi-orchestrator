@@ -41,7 +41,7 @@ export function stepItem(core: ItemCore, event: "advance" | "fail", repeated: bo
  */
 export function overlaps(a: string[], b: string[]): string[] {
   const right = new Set(b.filter((x) => !x.endsWith("/")));
-  return a.filter((x) => !x.endsWith("/") && right.has(x)).sort();
+  return a.filter((x) => !x.endsWith("/") && right.has(x));
 }
 
 /** Paths that more than one item claims, so the plan can be repaired instead of left to chance. */
@@ -53,10 +53,26 @@ export function sharedClaims(items: Array<{ id: string; files: string[] }>): Arr
       owners.set(file, [...(owners.get(file) ?? []), item.id]);
     }
   }
-  return [...owners.entries()]
-    .filter(([, ids]) => ids.length > 1)
-    .map(([path, ids]) => ({ path, ids: [...ids].sort() }))
-    .sort((x, y) => (x.path < y.path ? -1 : 1));
+  return [...owners.entries()].filter(([, ids]) => ids.length > 1).map(([path, ids]) => ({ path, ids }));
+}
+
+export interface Claim {
+  id: string;
+  files: string[];
+}
+
+/** Keeps a shared path on its first owner in plan order. Pure, and mirrored by Pipe.repairClaims. */
+export function repairClaims<T extends Claim>(items: T[]): { items: T[]; notes: Array<{ path: string; keeper: string }> } {
+  const shared = sharedClaims(items);
+  const dropped = new Set(shared.map((s) => s.path));
+  const firstOwner = new Map(shared.map((s) => [s.path, s.ids[0]!]));
+  return {
+    items: items.map((item) => ({
+      ...item,
+      files: item.files.filter((f) => !dropped.has(f) || firstOwner.get(f) === item.id),
+    })),
+    notes: shared.map((s) => ({ path: s.path, keeper: s.ids[0]! })),
+  };
 }
 
 export function makeItem(id: string, title: string, files: string[]): Item {

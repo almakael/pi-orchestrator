@@ -65,6 +65,31 @@ def itemRow (s : Status) (e : ItemEvent) (used : Nat) (last : Option String) : S
     statusText out.status ++ "|" ++ attemptsText out.attempts ++ "|" ++ lastText out.lastFailure ++ "|" ++
     toString out.blockedBy.length
 
+def claimGrid : List (List String) :=
+  [["Spec/A.lean"], ["Spec/A.lean", "Demo/Basic.lean"], ["Demo/Basic.lean", "Spec/"]]
+
+def plans : List (List (String × List String)) :=
+  [ [("a", ["Spec/A.lean"]), ("b", ["Demo/Basic.lean"])]
+  , [("a", ["Spec/A.lean"]), ("b", ["Spec/A.lean", "Demo/Basic.lean"])]
+  , [("a", ["Spec/"]), ("b", ["Spec/"])]
+  ]
+
+def joinText (xs : List String) : String := String.intercalate "," xs
+
+def planText (items : List (String × List String)) : String :=
+  String.intercalate ";" (items.map fun it => it.1 ++ ":" ++ joinText it.2)
+
+def overlapRow (a b : List String) : String :=
+  "ov|" ++ joinText a ++ "|" ++ joinText b ++ " -> " ++ joinText (overlaps a b)
+
+def sharedRow (plan : List (String × List String)) : String :=
+  "sh|" ++ planText plan ++ " -> " ++
+    String.intercalate ";" ((sharedClaims plan).map fun p => p.1 ++ ":" ++ joinText p.2)
+
+def repairRow (plan : List (String × List String)) : String :=
+  "rp|" ++ planText plan ++ " -> " ++ planText (repairClaims plan)
+
+
 def main : IO Unit := do
   for s in allStatuses do
     for e in allEvents do
@@ -80,3 +105,9 @@ def main : IO Unit := do
       for used in [0, 1, 2, 3] do
         for last in [none, some "boom", some "other"] do
           IO.println (itemRow s e used last)
+  for a in claimGrid do
+    for b in claimGrid do
+      IO.println (overlapRow a b)
+  for plan in plans do
+    IO.println (sharedRow plan)
+    IO.println (repairRow plan)
