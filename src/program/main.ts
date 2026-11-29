@@ -364,9 +364,11 @@ async function tick(state: RunState, cfg: Config, home: string): Promise<TickOut
       const now = (await Promise.all(specFiles.map((f) => readText(worktree(state) + "/" + f).catch(() => "")))).join("\n");
       gates.push({ name: "spec_unchanged", risk: "hard", verdict: digest(now) === item.digests.spec ? "green" : "red", detail: "spec digest" });
     }
-    const axiomsOut = await remote(cfg, "cd " + q(cfg.remoteRoot + "/work/" + state.run) + " && lake env lean Check.lean", 300_000);
-    const axioms = checkAxioms(axiomsOut.output, cfg.axioms);
-    gates.push({ name: "axioms", risk: "hard", verdict: axioms.ok ? "green" : "red", detail: axioms.unexpected.join(", ") });
+    if (cfg.profile !== "ts-code") {
+      const axiomsOut = await remote(cfg, "cd " + q(cfg.remoteRoot + "/work/" + state.run) + " && lake env lean Check.lean", 300_000);
+      const axioms = checkAxioms(axiomsOut.output, cfg.axioms);
+      gates.push({ name: "axioms", risk: "hard", verdict: axioms.ok ? "green" : "red", detail: axioms.unexpected.length > 0 ? axioms.unexpected.join(", ") : tail(axiomsOut.output) });
+    }
     record(item, gates);
     const red = hardRed(gates);
     if (red) {
