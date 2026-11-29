@@ -30,6 +30,8 @@ for (const status of statuses) {
 }
 
 const leanDir = fileURLToPath(new URL("../lean", import.meta.url));
+// Build first: --run imports Pipe.Model from the .olean, so a stale build would compare old code.
+execFileSync("lake", ["build"], { cwd: leanDir, stdio: ["ignore", "ignore", "inherit"] });
 const leanRows = execFileSync("lake", ["env", "lean", "--run", "Pipe/Conformance.lean"], {
   cwd: leanDir,
   encoding: "utf8",
