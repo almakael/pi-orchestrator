@@ -139,6 +139,39 @@ function move(state: RunState, item: Item, event: "advance" | "fail", failure: s
   item.blockedBy = next.blockedBy;
 }
 
+/**
+ * Proves the gates can fail. A gate that never goes red is decoration, so this runs the same commands
+ * on a throwaway worktree: clean tree must pass, a false theorem must be rejected, sorry and axiom
+ * must be visible to the text checks. Any "NO" in the log means the check is not a check.
+ */
+async function selftest(state: RunState, cfg: Config): Promise<string[]> {
+  const dir = "/tmp/pipe-selftest-" + state.run;
+  const log: string[] = [];
+  const run = async (cmd: string) => sh("cd " + q(dir) + " && " + cmd, 900_000);
+  await sh("rm -rf " + q(dir) + " && git -C " + q(state.repo) + " worktree add -q --detach " + q(dir) + " HEAD", 120_000);
+  try {
+    const clean = await run(cfg.commands.build);
+    log.push("clean build green: " + (clean.exitCode === 0 ? "ok" : "RED (" + tail(clean.output, 2) + ")"));
+    await sh("printf " + q("theorem selftest_bad : (1 : Nat) = 2 := rfl\n") + " > " + q(dir + "/Selftest.lean"), 60_000);
+    const broken = await run(cfg.commands.checkFile + " 'Selftest.lean'");
+    log.push("false theorem rejected: " + (broken.exitCode !== 0 ? "ok" : "NO, the checker accepted it"));
+    log.push("sorry detected: " + (findSorry("theorem x : 1 = 2 := by sorry").length > 0 ? "ok" : "NO"));
+    log.push("axiom detected: " + (findAxioms("axiom cheat : False").length > 0 ? "ok" : "NO"));
+    if (cfg.profile === "ts-code") {
+      // node_modules is untracked, so the scratch worktree needs the real one to typecheck at all.
+      await sh("ln -sfn " + q(state.repo + "/node_modules") + " " + q(dir + "/node_modules"), 60_000);
+      const cleanTypes = await run("npm run -s typecheck");
+      await sh("printf " + q("export const bad: number = 'not a number';\n") + " > " + q(dir + "/src/__selftest_bad.ts"), 60_000);
+      const brokenTypes = await run("npm run -s typecheck");
+      log.push("clean typecheck green: " + (cleanTypes.exitCode === 0 ? "ok" : "RED (" + tail(cleanTypes.output, 2) + ")"));
+      log.push("type error rejected: " + (brokenTypes.exitCode !== 0 ? "ok" : "NO, typecheck accepted it"));
+    }
+  } finally {
+    await sh("git -C " + q(state.repo) + " worktree remove --force " + q(dir) + " 2>/dev/null; rm -rf " + q(dir), 120_000);
+  }
+  return log;
+}
+
 /** "default" mode keeps the run moving: the question is recorded and answered with proceed. */
 async function absorbQuestions(state: RunState, item: Item, cfg: Config, texts: string[]): Promise<boolean> {
   if (texts.length === 0) return false;
@@ -537,7 +570,9 @@ export async function main(): Promise<TickOutput> {
   LIMITS = cfg.attempts;
   if (input.action === "answer" && input.answer) answerQuestion(state, input.answer.id, input.answer.value);
   if (input.action === "selftest") {
-    return { status: "done", report: "selftest: profile " + cfg.profile + ", items " + state.items.length + ", ticks " + state.ticks, questions: [], nextTick: false };
+    const log = await selftest(state, cfg);
+    const failed = log.some((l) => l.includes("NO") || l.includes("RED ("));
+    return { status: failed ? "failed" : "done", report: "selftest: " + log.join(" | "), questions: [], nextTick: false };
   }
 
   if (Date.now() - state.startedAt > cfg.deadlineHours * 3600_000) {
