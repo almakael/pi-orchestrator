@@ -1,8 +1,13 @@
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { STATUSES } from "../dist/shared/types.js";
-import { EVENTS, apply } from "../dist/shared/transitions.js";
-import { stepItem } from "../dist/shared/state-core.js";
+
+// Compile the TypeScript side first, then import it: a stale dist would compare old code, the same
+// trap as a stale .olean on the Lean side. Imports are dynamic for exactly that reason.
+const repoRoot = fileURLToPath(new URL("..", import.meta.url));
+execFileSync("npx", ["tsc", "-p", "tsconfig.build.json"], { cwd: repoRoot, stdio: ["ignore", "ignore", "inherit"] });
+const { STATUSES } = await import("../dist/shared/types.js");
+const { EVENTS, apply } = await import("../dist/shared/transitions.js");
+const { stepItem } = await import("../dist/shared/state-core.js");
 
 // Two implementations of one machine: the TypeScript one that runs and the Lean one that is proved
 // about. Rows are compared as text in the same order on both sides. The status and event lists are
