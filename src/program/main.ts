@@ -3,7 +3,7 @@ import { parseConfig, type Config } from "../shared/config.js";
 import { judgeShell, shellGates, tail, type GateVars, type ShellGate } from "../shared/gates.js";
 import { checkAxioms, checkProbes, extractTheorems, findAxioms, findSorry } from "../shared/leanstmt.js";
 import { apply } from "../shared/transitions.js";
-import { allDone, answerQuestion, digest, nextReadyItem, openQuestions, reportLine } from "../shared/state-core.js";
+import { allDone, answerQuestion, digest, layout, nextReadyItem, openQuestions, reportLine } from "../shared/state-core.js";
 import type { GateResult, Item, RunState, Stage, TickOutput } from "../shared/types.js";
 
 const START = Date.now();
@@ -99,14 +99,13 @@ async function runGate(gate: ShellGate, vars: GateVars, cfg: Config, state: RunS
 }
 
 function gateVars(state: RunState, item: Item, cfg: Config): GateVars {
-  const spec = item.files.filter((f) => /(^|\/)Spec\//.test(f) || /Spec\.lean$/.test(f));
-  const proof = item.files.filter((f) => !spec.includes(f));
+  const files = layout(item.files);
   return {
     repo: worktree(state),
-    specFiles: spec,
-    proofFiles: proof,
-    anchors: item.digests.anchorsPath ?? "",
-    probeFile: item.digests.probeFile ?? "",
+    specFiles: files.spec,
+    proofFiles: files.proof,
+    anchors: files.anchors ?? "",
+    probeFile: files.probe ?? "",
     build: cfg.commands.build,
     checkFile: cfg.commands.checkFile,
     lint: cfg.commands.lint,
@@ -392,9 +391,11 @@ async function tick(state: RunState, cfg: Config, home: string): Promise<TickOut
       move(state, item, "fail", "spec agent failed: " + (result.error ?? result.status));
       return { status: "progress", report: reportLine(state, item, "spec agent failed"), questions: openQuestions(state), nextTick: !("escalated" === item.status) };
     }
-    item.files = [...new Set([...value.specFiles, ...(await changed(state))])];
-    item.digests.anchorsPath = value.anchorsFile;
-    item.digests.probeFile = value.probeFile;
+    item.files = [...new Set([...(await changed(state)), ...value.specFiles])].sort();
+    const specLayout = layout(item.files);
+    item.digests.anchorsPath = specLayout.anchors ?? "";
+    item.digests.probeFile = specLayout.probe ?? "";
+    const declared = value.specFiles.every((f) => item.files.includes(f));
     const specSource = (await Promise.all(value.specFiles.map((f) => readText(worktree(state) + "/" + f).catch(() => "")))).join("\n");
     const probeSource = await readText(worktree(state) + "/" + value.probeFile).catch(() => "");
     const theorems = extractTheorems(specSource);
@@ -402,6 +403,8 @@ async function tick(state: RunState, cfg: Config, home: string): Promise<TickOut
       { name: "statements_present", risk: "hard", verdict: theorems.length > 0 ? "green" : "red", detail: theorems.length + " statement(s)" },
       { name: "probe_matches", risk: "hard", verdict: checkProbes(specSource, probeSource).ok ? "green" : "red", detail: checkProbes(specSource, probeSource).problems.join("; ") },
       { name: "no_new_axiom", risk: "hard", verdict: findAxioms(specSource).length === 0 ? "green" : "red", detail: findAxioms(specSource).join("; ") },
+      { name: "probe_declared", risk: "hard", verdict: specLayout.probe !== null ? "green" : "red", detail: specLayout.probe ?? "no Spec/<Name>.Probe.lean" },
+      { name: "files_declared", risk: "hard", verdict: declared ? "green" : "red", detail: declared ? "" : "agent named files it did not write" },
     ];
     const shell = await stageGates(cfg.profile, "spec", gateVars(state, item, cfg), cfg, state);
     const gates = [...pure, ...shell];

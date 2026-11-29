@@ -7,11 +7,15 @@ Item: {{ item }}
 Files this item owns: {{ files }}
 Project kind: {{ category }}
 
+The Lean project already exists in this worktree: `lakefile.toml`, `lean-toolchain` and the modules under
+`Demo/` are given. Do not create, replace or edit them, and do not add new dependencies. Your work is exactly
+`Spec/` plus `Check.lean` at the root.
+
 Write, inside the current worktree:
 1. The spec file(s) with the formal objects and, for every claim, exactly this shape:
      theorem <name> : <statement> := by sorry
    No proof attempts, no tactic blocks, no `:= by` anything else. Binders stay in the statement.
-2. A probe file that restates every theorem verbatim and closes it with an automatic tactic
+2. A probe file `Spec/<Item>.Probe.lean` that restates every theorem verbatim and closes it with an automatic tactic
      theorem <name> : <statement> := by simp
    If a probe closes, the statement is trivial and the pipeline rejects it. Do not weaken a probe.
 3. An anchors file with executable checks only:

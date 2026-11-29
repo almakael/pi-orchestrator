@@ -42,6 +42,31 @@ export function answerQuestion(state: RunState, id: string, value: string): bool
   return true;
 }
 
+export interface SpecLayout {
+  spec: string[];
+  probe: string | null;
+  anchors: string | null;
+  proof: string[];
+}
+
+const isSpec = (f: string) => f.startsWith("Spec/") || f.includes("/Spec/");
+
+/** Paths decide what the gates check: a lying agent cannot change the set of gated files. */
+export function layout(files: string[]): SpecLayout {
+  const spec: string[] = [];
+  const proof: string[] = [];
+  let probe: string | null = null;
+  let anchors: string | null = null;
+  for (const f of files.filter((x) => x.endsWith(".lean"))) {
+    if (f.endsWith(".Probe.lean")) probe = f;
+    else if (f.endsWith("Anchors.lean")) anchors = f;
+    else if (isSpec(f)) spec.push(f);
+    else if (f === "Check.lean") continue;
+    else proof.push(f);
+  }
+  return { spec: spec.sort(), probe, anchors, proof: proof.sort() };
+}
+
 export function reportLine(state: RunState, item: Item | null, note: string): string {
   const head = item ? item.id + " " + item.status : state.run;
   return head + " · " + note;

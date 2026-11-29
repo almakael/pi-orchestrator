@@ -1,11 +1,27 @@
 import { createRun, digestOf, loadState, saveState } from "../src/node/state-io.js";
-import { makeItem, nextReadyItem } from "../src/shared/state-core.js";
+import { layout, makeItem, nextReadyItem } from "../src/shared/state-core.js";
 import { mkdtemp, mkdir, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 
 const dir = () => mkdtemp(path.join(tmpdir(), "pipe-"));
+
+describe("layout", () => {
+  it("classifies by path, not by what the agent says", () => {
+    const out = layout(["Spec/A.lean", "Spec/A.Probe.lean", "Spec/Anchors.lean", "Proo/A.lean", "Check.lean", "README.md"]);
+    expect(out.spec).toEqual(["Spec/A.lean"]);
+    expect(out.probe).toBe("Spec/A.Probe.lean");
+    expect(out.anchors).toBe("Spec/Anchors.lean");
+    expect(out.proof).toEqual(["Proo/A.lean"]);
+  });
+
+  it("reports missing probe and anchors", () => {
+    const out = layout(["Spec/A.lean"]);
+    expect(out.probe).toBeNull();
+    expect(out.anchors).toBeNull();
+  });
+});
 
 describe("run state", () => {
   it("creates a run with its dirs and reads it back", async () => {
