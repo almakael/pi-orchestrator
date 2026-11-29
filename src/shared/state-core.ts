@@ -35,6 +35,30 @@ export function stepItem(core: ItemCore, event: "advance" | "fail", repeated: bo
   };
 }
 
+/**
+ * Two items must never own the same file: parallel work would collide and a merge would conflict for a
+ * reason nobody can act on. Directories (a trailing slash) are not claims, they are hints.
+ */
+export function overlaps(a: string[], b: string[]): string[] {
+  const right = new Set(b.filter((x) => !x.endsWith("/")));
+  return a.filter((x) => !x.endsWith("/") && right.has(x)).sort();
+}
+
+/** Paths that more than one item claims, so the plan can be repaired instead of left to chance. */
+export function sharedClaims(items: Array<{ id: string; files: string[] }>): Array<{ path: string; ids: string[] }> {
+  const owners = new Map<string, string[]>();
+  for (const item of items) {
+    for (const file of item.files) {
+      if (file.endsWith("/")) continue;
+      owners.set(file, [...(owners.get(file) ?? []), item.id]);
+    }
+  }
+  return [...owners.entries()]
+    .filter(([, ids]) => ids.length > 1)
+    .map(([path, ids]) => ({ path, ids: [...ids].sort() }))
+    .sort((x, y) => (x.path < y.path ? -1 : 1));
+}
+
 export function makeItem(id: string, title: string, files: string[]): Item {
   return { id, title, files, status: "new", attempts: { spec: 0, specReview: 0, proof: 0, codeReview: 0 }, digests: {}, gates: {}, lastFailure: null, blockedBy: [], assumptions: [] };
 }

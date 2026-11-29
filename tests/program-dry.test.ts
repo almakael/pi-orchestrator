@@ -16,6 +16,8 @@ interface World {
   tamper: boolean;
   /** Number of merge attempts that should fail with an index.lock, as a second run would cause. */
   mergeLocked: number;
+  /** Merge fails with a real content conflict, and git names this file. */
+  mergeConflict: string | null;
 }
 
 const STATE_PATH = "/repo/.pi/pipe/runs/r-1/state.json";
@@ -56,6 +58,7 @@ function world(over: Partial<World> = {}): World {
     trivialProbe: false,
     tamper: false,
     mergeLocked: 0,
+    mergeConflict: null,
     ...over,
   };
 }
@@ -65,7 +68,9 @@ function shell(w: World, command: string): { exitCode: number; output: string } 
   const is = (needle: string) => command.includes(needle);
   if (is("test -d") && is("&& echo present")) return { exitCode: 0, output: "present" };
   if (is("worktree add") || is("rev-parse HEAD")) return { exitCode: 0, output: "commit123" };
+  if (is("diff --name-only --diff-filter=U")) return { exitCode: w.mergeConflict ? 0 : 0, output: w.mergeConflict ?? "" };
   if (is("merge --no-ff")) {
+    if (w.mergeConflict) return { exitCode: 1, output: "CONFLICT (content): Merge conflict in " + w.mergeConflict };
     if (w.mergeLocked > 0) {
       w.mergeLocked -= 1;
       return { exitCode: 1, output: "fatal: Unable to create '.git/index.lock': File exists. Another git process seems to be running" };
@@ -176,6 +181,21 @@ describe("pipeline program", () => {
     }
     expect(w.state.items[0]!.status).toBe("done");
     expect(w.commands.filter((c) => c.includes("merge --no-ff")).length).toBe(3);
+  });
+
+  it("names the files a real merge conflict is about", async () => {
+    const code = await bundle();
+    const w = world({ mergeConflict: "Demo/Basic.lean" });
+    let action = "start";
+    let out = await run(code, w, action);
+    action = "tick";
+    w.state = JSON.parse(w.files.get(STATE_PATH)!) as RunState;
+    for (let i = 0; i < 12 && out.nextTick; i++) {
+      out = await run(code, w, action);
+      w.state = JSON.parse(w.files.get(STATE_PATH)!) as RunState;
+    }
+    expect(w.state.items[0]!.status).toBe("escalated");
+    expect(w.state.items[0]!.blockedBy.join(" ")).toContain("Demo/Basic.lean");
   });
 
   it("rejects a trivia statement and eventually escalates", async () => {

@@ -3,7 +3,7 @@ import { parseConfig, type Config } from "../shared/config.js";
 import { judgeProbe, judgeShell, shellGates, tail, type GateVars, type ShellGate } from "../shared/gates.js";
 import { checkAxioms, checkProbes, extractTheorems, findAxioms, findSorry } from "../shared/leanstmt.js";
 import { apply } from "../shared/transitions.js";
-import { allDone, answerQuestion, digest, layout, nextReadyItem, openQuestions, parseStatus, reportLine, stepItem } from "../shared/state-core.js";
+import { allDone, answerQuestion, digest, layout, nextReadyItem, openQuestions, overlaps, parseStatus, reportLine, sharedClaims, stepItem } from "../shared/state-core.js";
 import type { GateResult, Item, RunState, Stage, TickOutput } from "../shared/types.js";
 
 const START = Date.now();
@@ -359,6 +359,14 @@ async function plan(state: RunState, cfg: Config, home: string): Promise<TickOut
   }
   const first = state.items[0]!;
   first.assumptions = value.assumptions ?? [];
+  // A shared claim is repaired here, not at merge time: the first item by id keeps the file.
+  for (const shared of sharedClaims(state.items)) {
+    const keeper = shared.ids[0]!;
+    for (const it of state.items) {
+      if (it.id !== keeper) it.files = it.files.filter((f) => f !== shared.path);
+    }
+    first.assumptions.push("shared claim kept by " + keeper + ": " + shared.path);
+  }
   const blocked = await absorbQuestions(state, first, cfg, value.questions ?? []);
   await event(input.runDir, { kind: "plan", items: state.items.length, assumptions: first.assumptions });
   return {
@@ -426,6 +434,9 @@ async function tick(state: RunState, cfg: Config, home: string): Promise<TickOut
     item.digests.anchorsPath = specLayout.anchors ?? "";
     item.digests.probeFile = specLayout.probe ?? "";
     const declared = value.specFiles.every((f) => item.files.includes(f));
+    const outside = state.items
+      .filter((other) => other.id !== item.id)
+      .flatMap((other) => overlaps(item.files, other.files));
     const specSource = (await Promise.all(value.specFiles.map((f) => readText(worktree(state, item) + "/" + f).catch(() => "")))).join("\n");
     const probeSource = await readText(worktree(state, item) + "/" + value.probeFile).catch(() => "");
     const theorems = extractTheorems(specSource);
@@ -435,6 +446,7 @@ async function tick(state: RunState, cfg: Config, home: string): Promise<TickOut
       { name: "no_new_axiom", risk: "hard", verdict: findAxioms(specSource).length === 0 ? "green" : "red", detail: findAxioms(specSource).join("; ") },
       { name: "probe_declared", risk: "hard", verdict: specLayout.probe !== null ? "green" : "red", detail: specLayout.probe ?? "no Spec/<Name>.Probe.lean" },
       { name: "files_declared", risk: "hard", verdict: declared ? "green" : "red", detail: declared ? "" : "agent named files it did not write" },
+      { name: "files_disjoint", risk: "hard", verdict: outside.length === 0 ? "green" : "red", detail: outside.join(", ") },
     ];
     const shell = await stageGates(cfg.profile, "spec", gateVars(state, item, cfg), cfg, state, item);
     const gates = [...pure, ...shell];
@@ -553,8 +565,11 @@ async function tick(state: RunState, cfg: Config, home: string): Promise<TickOut
       merged = await sh(mergeCmd, 120_000);
     }
     if (merged.exitCode !== 0) {
+      // Name the files that actually collided: "merge conflict" alone tells the user nothing to act on.
+      const conflicts = await sh("git -C " + q(repo) + " diff --name-only --diff-filter=U", 30_000);
       await sh("git -C " + q(repo) + " merge --abort", 60_000);
-      move(state, item, "fail", "merge conflict");
+      const files = conflicts.output.trim().split("\n").filter(Boolean).slice(0, 3).join(", ");
+      move(state, item, "fail", files ? "merge conflict: " + files : "merge conflict");
       return { status: "progress", report: reportLine(state, item, "merge conflict"), questions: openQuestions(state), nextTick: item.status !== "escalated" };
     }
     state.merge.mergedInto = state.baseRef;

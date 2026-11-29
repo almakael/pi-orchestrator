@@ -1,11 +1,26 @@
 import { createRun, digestOf, loadState, saveState } from "../src/node/state-io.js";
-import { layout, makeItem, nextReadyItem, parseStatus, stepItem } from "../src/shared/state-core.js";
+import { layout, makeItem, nextReadyItem, overlaps, parseStatus, sharedClaims, stepItem } from "../src/shared/state-core.js";
 import { mkdtemp, mkdir, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 
 const dir = () => mkdtemp(path.join(tmpdir(), "pipe-"));
+
+describe("file ownership", () => {
+  it("finds paths that two items claim", () => {
+    const shared = sharedClaims([
+      { id: "a", files: ["Spec/A.lean", "Demo/Basic.lean"] },
+      { id: "b", files: ["Demo/Basic.lean", "Spec/B.lean"] },
+    ]);
+    expect(shared).toEqual([{ path: "Demo/Basic.lean", ids: ["a", "b"] }]);
+  });
+
+  it("ignores directory hints and disjoint claims", () => {
+    expect(sharedClaims([{ id: "a", files: ["Spec/"] }, { id: "b", files: ["Spec/"] }])).toEqual([]);
+    expect(overlaps(["Spec/A.lean"], ["Spec/A.lean.orig"])).toEqual([]);
+  });
+});
 
 describe("stepItem", () => {
   const limits = { spec: 2, specReview: 2, proof: 3, codeReview: 2 };
