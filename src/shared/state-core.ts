@@ -67,6 +67,20 @@ export function layout(files: string[]): SpecLayout {
   return { spec: spec.sort(), probe, anchors, proof: proof.sort() };
 }
 
+/**
+ * Parse `git status --porcelain -uall` into changed paths.
+ * shortcut: rename lines ("old -> new") are read as the whole text; add parsing when renames matter.
+ */
+export function parseStatus(output: string): string[] {
+  const out: string[] = [];
+  for (const line of output.split(String.fromCharCode(10))) {
+    const path = line.slice(3).trim().replace(/^"|"$/g, "");
+    if (!path || path.endsWith("/")) continue;
+    out.push(path);
+  }
+  return out.sort();
+}
+
 export function reportLine(state: RunState, item: Item | null, note: string): string {
   const head = item ? item.id + " " + item.status : state.run;
   return head + " · " + note;

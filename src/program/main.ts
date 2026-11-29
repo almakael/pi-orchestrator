@@ -3,7 +3,7 @@ import { parseConfig, type Config } from "../shared/config.js";
 import { judgeShell, shellGates, tail, type GateVars, type ShellGate } from "../shared/gates.js";
 import { checkAxioms, checkProbes, extractTheorems, findAxioms, findSorry } from "../shared/leanstmt.js";
 import { apply } from "../shared/transitions.js";
-import { allDone, answerQuestion, digest, layout, nextReadyItem, openQuestions, reportLine } from "../shared/state-core.js";
+import { allDone, answerQuestion, digest, layout, nextReadyItem, openQuestions, parseStatus, reportLine } from "../shared/state-core.js";
 import type { GateResult, Item, RunState, Stage, TickOutput } from "../shared/types.js";
 
 const START = Date.now();
@@ -180,8 +180,9 @@ async function commit(state: RunState, message: string): Promise<{ ok: boolean; 
 }
 
 async function changed(state: RunState): Promise<string[]> {
-  const out = await sh("git -C " + q(worktree(state)) + " status --porcelain", 30_000);
-  return out.output.split("\n").map((l) => l.slice(3).trim()).filter(Boolean);
+  // -uall: without it git collapses a new directory into one entry and the gates never see the probe.
+  const out = await sh("git -C " + q(worktree(state)) + " status --porcelain -uall", 30_000);
+  return parseStatus(out.output);
 }
 
 async function prompt(home: string, name: string): Promise<string> {

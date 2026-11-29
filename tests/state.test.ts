@@ -1,11 +1,18 @@
 import { createRun, digestOf, loadState, saveState } from "../src/node/state-io.js";
-import { layout, makeItem, nextReadyItem } from "../src/shared/state-core.js";
+import { layout, makeItem, nextReadyItem, parseStatus } from "../src/shared/state-core.js";
 import { mkdtemp, mkdir, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 
 const dir = () => mkdtemp(path.join(tmpdir(), "pipe-"));
+
+describe("parseStatus", () => {
+  it("keeps individual files and drops collapsed directories", () => {
+    const out = parseStatus("?? Spec/\n?? Spec/A.lean\n M Proo/A.lean\n");
+    expect(out).toEqual(["Proo/A.lean", "Spec/A.lean"]);
+  });
+});
 
 describe("layout", () => {
   it("classifies by path, not by what the agent says", () => {
