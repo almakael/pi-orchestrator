@@ -53,28 +53,45 @@ function projectBaseRef(repo: string): string {
 let API: PiApi;
 
 function fire(ctx: Ctx, runDir: string, action: string, answer?: { id: string; value: string }): Promise<TickOutput | null> {
+  const log = (line: string) => {
+    try {
+      appendFileSync(path.join(runDir, "report.log"), "fire " + line + "\n");
+    } catch {
+      // logging never breaks a run
+    }
+  };
   return new Promise((resolve) => {
     let settled = false;
-    const done = (value: TickOutput | null) => {
+    const done = (value: TickOutput | null, why: string) => {
       if (settled) return;
       settled = true;
+      log(why);
       resolve(value);
     };
-    API.events.emit(FABRIC_PROGRAM_RUN_EVENT, {
-      code: CODE,
-      input: answer ? { home: HOME, runDir, action, answer } : { home: HOME, runDir, action },
-      reply: (result: FabricProgramRunReplyV1) => {
-        if (!result.ok) {
-          ctx.ui.notify("pipe: " + result.error, "error");
-          done(null);
-          return;
-        }
-        done(result.value as TickOutput);
-      },
-    });
+    const timer = setTimeout(() => done(null, "no reply for " + action + " after 90s"), 90_000);
+    const finish = (value: TickOutput | null, why: string) => {
+      clearTimeout(timer);
+      done(value, why);
+    };
+    log("emit " + action);
+    try {
+      API.events.emit(FABRIC_PROGRAM_RUN_EVENT, {
+        code: CODE,
+        input: answer ? { home: HOME, runDir, action, answer } : { home: HOME, runDir, action },
+        reply: (result: FabricProgramRunReplyV1) => {
+          if (!result.ok) {
+            ctx.ui.notify("pipe: " + result.error, "error");
+            finish(null, "reply error: " + result.error);
+            return;
+          }
+          finish(result.value as TickOutput, "reply ok");
+        },
+      });
+    } catch (error) {
+      finish(null, "emit threw: " + String(error));
+    }
   });
 }
-
 async function latestRun(repo: string): Promise<string | null> {
   const root = runsRoot(repo);
   const names = await readdir(root).catch(() => [] as string[]);
