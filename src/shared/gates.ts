@@ -6,6 +6,7 @@ export interface GateVars {
   specFiles: string[];
   proofFiles: string[];
   anchors: string;
+  probeFile: string;
   build: string;
   checkFile: string;
   lint: string;
@@ -14,26 +15,26 @@ export interface GateVars {
 export interface ShellGate {
   name: string;
   risk: GateRisk;
-  /** "remote" runs on leanHost, "local" runs where Pi runs. */
+  /** "remote" runs on leanHost (locally when leanHost is "local"). */
   where: "local" | "remote";
   timeoutMs: number;
+  /** "fail" inverts the verdict: success means the gate is red (triviality probe). */
+  expect?: "pass" | "fail";
   command: (v: GateVars) => string;
 }
 
 const quote = (files: string[]) => files.map((f) => "'" + f + "'").join(" ");
 
-const NOTHING_TO_LINT = "true";
-
-/** lean-fmt prints problems and exits non-zero; run it only when there are files. */
-const lintGate: ShellGate = {
-  name: "lint",
-  risk: "soft",
+/** A probe that compiles proves the statement is trivial: success here is a red gate. */
+const probeNotTrivial: ShellGate = {
+  name: "probe_not_trivial",
+  risk: "hard",
   where: "remote",
-  timeoutMs: 120_000,
-  command: (v) => (v.proofFiles.length === 0 ? NOTHING_TO_LINT : v.lint + " --check " + quote(v.proofFiles)),
+  expect: "fail",
+  timeoutMs: 300_000,
+  command: (v) => (v.probeFile ? v.checkFile + " '" + v.probeFile + "'" : "false"),
 };
 
-/** Fast per-file elaboration: catches type errors without a full build. */
 const specTypecheck: ShellGate = {
   name: "spec_typecheck",
   risk: "hard",
@@ -48,6 +49,14 @@ const proofTypecheck: ShellGate = {
   where: "remote",
   timeoutMs: 600_000,
   command: (v) => v.proofFiles.map((f) => v.checkFile + " '" + f + "'").join(" && ") || "false",
+};
+
+const lintGate: ShellGate = {
+  name: "lint",
+  risk: "soft",
+  where: "remote",
+  timeoutMs: 120_000,
+  command: (v) => (v.proofFiles.length === 0 ? "true" : v.lint + " --check " + quote(v.proofFiles)),
 };
 
 const fullBuild: ShellGate = {
@@ -83,8 +92,8 @@ const tsTest: ShellGate = {
 };
 
 const GATES: Record<Profile, Partial<Record<"spec" | "proof" | "antiTamper" | "postMerge", ShellGate[]>>> = {
-  "lean-proof": { spec: [specTypecheck], proof: [proofTypecheck, lintGate], antiTamper: [fullBuild], postMerge: [fullBuild, anchorsRun] },
-  "lean-research": { spec: [specTypecheck], proof: [proofTypecheck, lintGate], antiTamper: [fullBuild], postMerge: [fullBuild, anchorsRun] },
+  "lean-proof": { spec: [probeNotTrivial, specTypecheck], proof: [proofTypecheck, lintGate], antiTamper: [fullBuild], postMerge: [fullBuild, anchorsRun] },
+  "lean-research": { spec: [probeNotTrivial, specTypecheck], proof: [proofTypecheck, lintGate], antiTamper: [fullBuild], postMerge: [fullBuild, anchorsRun] },
   equivalence: { proof: [proofTypecheck], antiTamper: [fullBuild], postMerge: [fullBuild] },
   "ts-code": { proof: [tsTypecheck], antiTamper: [tsTest], postMerge: [tsTypecheck, tsTest] },
 };
@@ -104,7 +113,8 @@ export interface Verdict {
 }
 
 /** A gate reports JSON on its last line: {"ok": true, "detail": "..."}. Exit code is authoritative otherwise. */
-export function judgeShell(result: ShellResult): Verdict {
+export function judgeShell(result: ShellResult, expect: "pass" | "fail" = "pass"): Verdict {
+  const wantGreen = (passed: boolean) => (passed === (expect === "pass") ? "green" : "red");
   const lines = result.output.trimEnd().split("\n");
   for (let i = lines.length - 1; i >= Math.max(0, lines.length - 20); i--) {
     const line = lines[i]!.trim();
@@ -113,7 +123,7 @@ export function judgeShell(result: ShellResult): Verdict {
       const parsed = JSON.parse(line) as { ok?: unknown; detail?: unknown };
       if (typeof parsed.ok === "boolean") {
         return {
-          verdict: parsed.ok && result.exitCode === 0 ? "green" : "red",
+          verdict: wantGreen(parsed.ok && result.exitCode === 0),
           detail: typeof parsed.detail === "string" ? parsed.detail.slice(0, 500) : "",
         };
       }
@@ -121,7 +131,7 @@ export function judgeShell(result: ShellResult): Verdict {
       // not the verdict line
     }
   }
-  return { verdict: result.exitCode === 0 ? "green" : "red", detail: tail(result.output) };
+  return { verdict: wantGreen(result.exitCode === 0), detail: tail(result.output) };
 }
 
 export function tail(output: string, lines = 8): string {

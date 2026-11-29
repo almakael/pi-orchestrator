@@ -25,9 +25,14 @@ describe("gate declarations", () => {
     }
   });
 
+  it("turns a successful triviality probe into a red gate", () => {
+    expect(judgeShell({ exitCode: 0, output: "" }, "fail").verdict).toBe("red");
+    expect(judgeShell({ exitCode: 1, output: "error: unsolved goals" }, "fail").verdict).toBe("green");
+  });
+
   it("quotes file names in commands", () => {
     const [gate] = shellGates("lean-proof", "proof");
-    const cmd = gate!.command({ repo: "/r", specFiles: ["Spec/A.lean"], proofFiles: ["Proo/A.lean"], anchors: "", build: "lake build", checkFile: "lake env lean", lint: "lean-fmt" });
+    const cmd = gate!.command({ repo: "/r", specFiles: ["Spec/A.lean"], proofFiles: ["Proo/A.lean"], anchors: "", probeFile: "", build: "lake build", checkFile: "lake env lean", lint: "lean-fmt" });
     expect(cmd).toContain("'Proo/A.lean'");
   });
 });

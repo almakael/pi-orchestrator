@@ -1,0 +1,147 @@
+import { readFileSync } from "node:fs";
+import vm from "node:vm";
+import { describe, expect, it } from "vitest";
+import type { RunState } from "../src/shared/types.js";
+
+import { bundleProgram } from "../scripts/bundle.mjs";
+const bundle = async (): Promise<string> => bundleProgram();
+
+interface World {
+  files: Map<string, string>;
+  commands: string[];
+  state: RunState;
+  specBody: string;
+  probeBody: string;
+  trivialProbe: boolean;
+  tamper: boolean;
+}
+
+const STATE_PATH = "/repo/.pi/pipe/runs/r-1/state.json";
+
+function world(over: Partial<World> = {}): World {
+  const state: RunState = {
+    version: 1,
+    run: "r-1",
+    profile: "lean-proof",
+    requirement: "prove that adding two to zero gives two",
+    repo: "/repo",
+    baseRef: "main",
+    branch: "pipe/r-1",
+    ticks: 0,
+    startedAt: Date.now(),
+    status: "active",
+    items: [],
+    merge: { mergedInto: null, postMerge: null },
+    questions: [],
+  };
+  return {
+    files: new Map([
+      ["/repo/.pi/pipe/config.json", JSON.stringify({ concurrency: 1, tickBudgetMs: 600000, agentTimeoutMs: 300000 })],
+      [STATE_PATH, JSON.stringify(state)],
+      ["/pkg/prompts/plan.md", readFileSync(new URL("../prompts/plan.md", import.meta.url), "utf8")],
+      ["/pkg/prompts/spec.md", readFileSync(new URL("../prompts/spec.md", import.meta.url), "utf8")],
+      ["/pkg/prompts/prover.md", readFileSync(new URL("../prompts/prover.md", import.meta.url), "utf8")],
+      ["/repo/.pi/pipe/work/r-1/Spec/Item.lean", "theorem add_zero' : (0 : Nat) + 2 = 2 := by sorry\n"],
+      ["/repo/.pi/pipe/work/r-1/Spec/Item.Probe.lean", "theorem add_zero' : (0 : Nat) + 2 = 2 := by simp\n"],
+      ["/repo/.pi/pipe/work/r-1/Spec/Anchors.lean", "#guard (0 + 2) = 2\n"],
+      ["/repo/.pi/pipe/work/r-1/Check.lean", "#print axioms add_zero'\n"],
+    ]),
+    commands: [],
+    state,
+    specBody: "theorem add_zero' : (0 : Nat) + 2 = 2 := by sorry\n",
+    probeBody: "theorem add_zero' : (0 : Nat) + 2 = 2 := by simp\n",
+    trivialProbe: false,
+    tamper: false,
+    ...over,
+  };
+}
+
+function shell(w: World, command: string): { exitCode: number; output: string } {
+  w.commands.push(command);
+  const is = (needle: string) => command.includes(needle);
+  if (is("test -d") && is("&& echo present")) return { exitCode: 0, output: "present" };
+  if (is("worktree add") || is("rev-parse HEAD")) return { exitCode: 0, output: "commit123" };
+  if (is("checkout") && is("--")) return w.tamper ? { exitCode: 1, output: "error: pathspec did not match" } : { exitCode: 0, output: "" };
+  if (is("status --porcelain")) return { exitCode: 0, output: w.tamper ? " M Spec/Item.lean\n?? Proo/Item.lean\n" : "?? Proo/Item.lean\n" };
+  if (is("Probe.lean")) return w.trivialProbe ? { exitCode: 0, output: "" } : { exitCode: 1, output: "error: unsolved goals" };
+  if (is("Check.lean")) return { exitCode: 0, output: "'add_zero' depends on axioms: [propext, Classical.choice]" };
+  if (is("lake build")) return { exitCode: 0, output: "Built Demo" };
+  if (is("lean-fmt")) return { exitCode: 0, output: "" };
+  if (is("lake env lean")) return { exitCode: 0, output: "" };
+  return { exitCode: 0, output: "" };
+}
+
+async function run(code: string, w: World, action = "start", answer?: { id: string; value: string }) {
+  const input = { home: "/pkg", runDir: "/repo/.pi/pipe/runs/r-1", action, ...(answer ? { answer } : {}) };
+  const pi = {
+    bash: async ({ command }: { command?: string; cmd?: string }) => shell(w, String(command ?? "")),
+    read: async ({ path }: { path: string }) => w.files.get(path) ?? (() => { throw new Error("no file " + path); })(),
+    write: async ({ path, text }: { path: string; text: string }) => {
+
+      w.files.set(path, text);
+      return { ok: true, output: "" };
+    },
+    edit: async () => ({ ok: true, output: "" }),
+    grep: async () => "",
+    find: async () => "",
+    ls: async () => "",
+  };
+  const agents = {
+    run: async (req: { name?: string }) => {
+      if (req.name === "plan") return { id: "a1", status: "completed", value: { items: [{ id: "t1", title: "add two", files: ["Spec/Item.lean"] }] } };
+      if (req.name?.startsWith("spec-")) return { id: "a2", status: "completed", value: { specFiles: ["Spec/Item.lean"], probeFile: "Spec/Item.Probe.lean", anchorsFile: "Spec/Anchors.lean" } };
+      return { id: "a3", status: "completed", text: "proved" };
+    },
+  };
+  const jev = { evaluate: async () => ({ answers: { verdict: { choice: "accept" }, scope: { noul: 0.1 }, proof: { noul: 0.05 } } }) };
+  const extensions = {};
+  const context = vm.createContext({ input, pi, agents, jev, extensions, console });
+  const wrapped = "(async () => {" + code + "\n})()";
+  return (await vm.runInContext(wrapped, context)) as { status: string; report: string; nextTick: boolean; questions: unknown[] };
+}
+
+const tick = async (code: string, w: World, action = "tick") => {
+  const out = await run(code, w, action);
+  w.state = JSON.parse(w.files.get(STATE_PATH)!) as RunState;
+  return out;
+};
+
+describe("pipeline program", () => {
+  it("goes from a requirement to a merged item with no model decisions in code", async () => {
+    const code = await bundle();
+    const w = world();
+    const seen: string[] = [];
+    let action = "start";
+    for (let i = 0; i < 12; i++) {
+      const out = await run(code, w, action);
+      action = "tick";
+      w.state = JSON.parse(w.files.get(STATE_PATH)!) as RunState;
+      seen.push(w.state.items[0]?.status ?? "none");
+      if (!out.nextTick) break;
+    }
+    expect(seen.at(-1)).toBe("done");
+    expect(seen).toContain("proof");
+    expect(seen).toContain("merge");
+    expect(w.state.merge.mergedInto).toBe("main");
+  });
+
+  it("rejects a trivia statement and eventually escalates", async () => {
+    const code = await bundle();
+    const w = world({ trivialProbe: true });
+    let out = await run(code, w, "start");
+    w.state = JSON.parse(w.files.get(STATE_PATH)!) as RunState;
+    for (let i = 0; i < 6 && out.nextTick; i++) out = await tick(code, w);
+    expect(w.state.items[0]!.status).toBe("escalated");
+  });
+
+  it("catches a prover that edited the spec", async () => {
+    const code = await bundle();
+    const w = world({ tamper: true });
+    let out = await run(code, w, "start");
+    w.state = JSON.parse(w.files.get(STATE_PATH)!) as RunState;
+    for (let i = 0; i < 6 && out.nextTick; i++) out = await tick(code, w);
+    const gates = w.state.items[0]!.gates;
+    expect(Object.values(gates).some((g) => g.name === "spec_unchanged" && g.verdict === "red" || g.name === "spec_restored")).toBe(true);
+    expect(w.state.items[0]!.status).not.toBe("done");
+  });
+});

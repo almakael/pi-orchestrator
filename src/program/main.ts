@@ -19,7 +19,11 @@ async function sh(command: string, timeoutMs = 120_000): Promise<{ exitCode: num
   return { exitCode, output };
 }
 
+const isLocalLean = (cfg: Config) => cfg.leanHost === "local";
+
+/** "local" leanHost means Pi already runs on the Lean box: no ssh, no mirror. */
 async function remote(cfg: Config, command: string, timeoutMs: number) {
+  if (isLocalLean(cfg)) return sh(command, timeoutMs);
   return sh("ssh -o BatchMode=yes -o ConnectTimeout=10 " + cfg.leanHost + " " + q(command), timeoutMs);
 }
 
@@ -68,6 +72,7 @@ async function ensureWorktree(state: RunState): Promise<{ ok: boolean; detail: s
 
 /** Mirror the branch to leanHost and reset the remote worktree to it. One ssh round trip. */
 async function syncRemote(state: RunState, cfg: Config): Promise<{ ok: boolean; detail: string }> {
+  if (isLocalLean(cfg)) return { ok: true, detail: "local lean" };
   const repoName = state.repo.replace(/[\\\\/]+$/, "").split(/[\\\\/]/).pop() ?? "repo";
   const mirror = cfg.remoteRoot + "/" + repoName + ".git";
   const rwt = cfg.remoteRoot + "/work/" + state.run;
@@ -89,7 +94,7 @@ async function runGate(gate: ShellGate, vars: GateVars, cfg: Config, state: RunS
     if (!synced.ok) return { name: gate.name, risk: gate.risk, verdict: "red", detail: synced.detail };
   }
   const result = await sh(command, gate.timeoutMs);
-  const verdict = judgeShell(result);
+  const verdict = judgeShell(result, gate.expect ?? "pass");
   return { name: gate.name, risk: gate.risk, verdict: verdict.verdict, detail: verdict.detail };
 }
 
@@ -101,6 +106,7 @@ function gateVars(state: RunState, item: Item, cfg: Config): GateVars {
     specFiles: spec,
     proofFiles: proof,
     anchors: item.digests.anchorsPath ?? "",
+    probeFile: item.digests.probeFile ?? "",
     build: cfg.commands.build,
     checkFile: cfg.commands.checkFile,
     lint: cfg.commands.lint,
@@ -283,7 +289,8 @@ async function tick(state: RunState, cfg: Config, home: string): Promise<TickOut
     }
     item.files = [...new Set([...value.specFiles, ...(await changed(state))])];
     item.digests.anchorsPath = value.anchorsFile;
-    const specSource = (await Promise.all(value.specFiles.map((f) => readText(worktree(state) + "/" + f)))).join("\n");
+    item.digests.probeFile = value.probeFile;
+    const specSource = (await Promise.all(value.specFiles.map((f) => readText(worktree(state) + "/" + f).catch(() => "")))).join("\n");
     const probeSource = await readText(worktree(state) + "/" + value.probeFile).catch(() => "");
     const theorems = extractTheorems(specSource);
     const pure: GateResult[] = [
