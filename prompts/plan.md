@@ -11,4 +11,5 @@ Rules:
 - id: short ascii slug (a-z0-9_-), stable, no spaces.
 - files: repo-relative paths the item will create or change (estimate is fine, they are recorded).
 - Do not write any files. Do not run commands. Read only what you need to decide the split.
-- If something blocks a correct plan, list it in questions as one short sentence per question.
+- Put acceptable choices in `assumptions` (one short line each) and proceed. Use `questions` only when
+a wrong assumption would make the whole run useless.

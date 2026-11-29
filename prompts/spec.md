@@ -24,5 +24,6 @@ Rules:
 - No new `axiom`, no `native_decide`, no `set_option` that changes trust.
 - Import the minimal Mathlib modules; if you add a dependency, say so in questions.
 - Statement must say exactly what the requirement says: keep every hypothesis, quantifier and side condition.
-- Questions: only real ambiguities, one sentence each. Never guess silently.
+- `assumptions`: choices you made that a person might have made differently (one short line each).
+- `questions`: only blockers where a wrong guess wastes the whole run. Never guess silently about those.
 Return the paths you wrote, the probe file, the anchors file, and questions.
