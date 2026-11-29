@@ -153,6 +153,19 @@ function move(state: RunState, item: Item, event: "advance" | "fail", failure: s
   if (next.status === "escalated") item.blockedBy = [failure ?? "unknown"];
 }
 
+/** "default" mode keeps the run moving: the question is recorded and answered with proceed. */
+async function absorbQuestions(state: RunState, item: Item, cfg: Config, texts: string[]): Promise<boolean> {
+  if (texts.length === 0) return false;
+  for (const text of texts) await question(state, item, text, "proceed");
+  if (cfg.questions.mode === "block") return true;
+  for (const q of state.questions) if (q.item === item.id && q.answer === null) q.answer = "proceed (unattended)";
+  return false;
+}
+
+function assumed(item: Item): string {
+  return item.assumptions.length === 0 ? "" : " \u00b7 assumed " + item.assumptions.length;
+}
+
 async function question(state: RunState, item: Item, text: string, fallback: string | null): Promise<void> {
   const id = "q" + (state.questions.length + 1);
   state.questions.push({ id, item: item.id, text, options: [], fallback, answer: null });
@@ -299,10 +312,11 @@ async function plan(state: RunState, cfg: Config, home: string): Promise<TickOut
           },
         },
         questions: { type: "array", items: { type: "string" } },
+        assumptions: { type: "array", items: { type: "string" } },
       },
     },
   });
-  const value = result.value as { items: Array<{ id: string; title: string; files: string[] }>; questions?: string[] } | undefined;
+  const value = result.value as { items: Array<{ id: string; title: string; files: string[] }>; questions?: string[]; assumptions?: string[] } | undefined;
   if (result.status !== "completed" || !value?.items?.length) {
     state.status = "failed";
     return { status: "failed", report: "plan failed: " + (result.error ?? "no items"), questions: [], nextTick: false };
@@ -312,16 +326,17 @@ async function plan(state: RunState, cfg: Config, home: string): Promise<TickOut
     const id = raw.id.replace(/[^A-Za-z0-9_-]/g, "").slice(0, 24) || "t" + (state.items.length + 1);
     if (seen.has(id)) continue;
     seen.add(id);
-    state.items.push({ id, title: raw.title, files: raw.files, status: "spec", attempts: { spec: 0, specReview: 0, proof: 0, codeReview: 0 }, digests: {}, gates: {}, lastFailure: null, blockedBy: [] });
+    state.items.push({ id, title: raw.title, files: raw.files, status: "spec", attempts: { spec: 0, specReview: 0, proof: 0, codeReview: 0 }, digests: {}, gates: {}, lastFailure: null, blockedBy: [], assumptions: [] });
   }
   const first = state.items[0]!;
-  for (const text of value.questions ?? []) await question(state, first, text, null);
-  await event(input.runDir, { kind: "plan", items: state.items.length });
+  first.assumptions = value.assumptions ?? [];
+  const blocked = await absorbQuestions(state, first, cfg, value.questions ?? []);
+  await event(input.runDir, { kind: "plan", items: state.items.length, assumptions: first.assumptions });
   return {
-    status: openQuestions(state).length > 0 ? "waiting_human" : "progress",
-    report: reportLine(state, first, "planned " + state.items.length + " item(s)"),
+    status: blocked ? "waiting_human" : "progress",
+    report: reportLine(state, first, "planned " + state.items.length + " item(s)" + assumed(first)),
     questions: openQuestions(state),
-    nextTick: openQuestions(state).length === 0,
+    nextTick: !blocked,
   };
 }
 
@@ -367,10 +382,11 @@ async function tick(state: RunState, cfg: Config, home: string): Promise<TickOut
           probeFile: { type: "string" },
           anchorsFile: { type: "string" },
           questions: { type: "array", items: { type: "string" } },
+          assumptions: { type: "array", items: { type: "string" } },
         },
       },
     });
-    const value = result.value as { specFiles: string[]; probeFile: string; anchorsFile: string; questions?: string[] } | undefined;
+    const value = result.value as { specFiles: string[]; probeFile: string; anchorsFile: string; questions?: string[]; assumptions?: string[] } | undefined;
     if (result.status !== "completed" || !value) {
       move(state, item, "fail", "spec agent failed: " + (result.error ?? result.status));
       return { status: "progress", report: reportLine(state, item, "spec agent failed"), questions: openQuestions(state), nextTick: !("escalated" === item.status) };
@@ -389,20 +405,21 @@ async function tick(state: RunState, cfg: Config, home: string): Promise<TickOut
     const shell = await stageGates(cfg.profile, "spec", gateVars(state, item, cfg), cfg, state);
     const gates = [...pure, ...shell];
     record(item, gates);
-    for (const text of value.questions ?? []) await question(state, item, text, null);
+    item.assumptions = value.assumptions ?? [];
+    const blocked = await absorbQuestions(state, item, cfg, value.questions ?? []);
     const red = hardRed(gates);
     if (red) {
       move(state, item, "fail", red.name + ": " + red.detail);
       return { status: "progress", report: reportLine(state, item, "spec gate red: " + red.name), questions: openQuestions(state), nextTick: item.status !== "escalated" };
     }
-    if (openQuestions(state).length > 0) {
+    if (blocked) {
       return { status: "waiting_human", report: reportLine(state, item, "spec needs answers"), questions: openQuestions(state), nextTick: false };
     }
     const c = await commit(state, "spec(" + item.id + "): " + item.title);
     item.digests.spec = digest(specSource);
     item.digests.specCommit = c.sha;
     move(state, item, "advance");
-    return { status: "progress", report: reportLine(state, item, "spec green, " + theorems.length + " statement(s)"), questions: [], nextTick: true };
+    return { status: "progress", report: reportLine(state, item, "spec green, " + theorems.length + " statement(s)" + assumed(item)), questions: [], nextTick: true };
   }
 
   if (stage === "specReview") {

@@ -28,6 +28,8 @@ export interface Config {
     localBuild: string;
     localTest: string;
   };
+  /** "block" parks an item on every agent question; "default" lets it proceed and records the question. */
+  questions: { mode: "block" | "default" };
   axioms: string[];
   /** Extra extensions granted to research agents (e.g. donsetch). */
   agentExtensions: string[];
@@ -53,6 +55,7 @@ export const DEFAULT_CONFIG: Config = {
     localBuild: "npm run typecheck",
     localTest: "npm test",
   },
+  questions: { mode: "default" },
   axioms: ["propext", "Classical.choice", "Quot.sound"],
   agentExtensions: ["donsetch"],
 };
@@ -133,6 +136,14 @@ export function parseConfig(raw: unknown): { ok: true; config: Config } | { ok: 
     if (engine !== undefined) {
       if (engine !== "agent" && engine !== "jev") return { ok: false, error: "config.review.engine: expected agent or jev" };
       c.review.engine = engine;
+    }
+  }
+  if (r.questions !== undefined) {
+    const v = r.questions;
+    const mode = typeof v === "object" && v !== null ? (v as Record<string, unknown>).mode : undefined;
+    if (mode !== undefined) {
+      if (mode !== "block" && mode !== "default") return { ok: false, error: "config.questions.mode: expected block or default" };
+      c.questions.mode = mode;
     }
   }
   if (r.axioms !== undefined) {

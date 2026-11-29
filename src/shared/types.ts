@@ -34,6 +34,8 @@ export interface Item {
   gates: Record<string, GateResult>;
   lastFailure: string | null;
   blockedBy: string[];
+  /** Choices an agent made instead of asking. Visible in the report, never a gate. */
+  assumptions: string[];
 }
 
 export interface Question {
