@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import vm from "node:vm";
 import { describe, expect, it } from "vitest";
 import type { RunState } from "../src/shared/types.js";
@@ -38,9 +38,10 @@ function world(over: Partial<World> = {}): World {
     files: new Map([
       ["/repo/.pi/pipe/config.json", JSON.stringify({ concurrency: 1, tickBudgetMs: 600000, agentTimeoutMs: 300000 })],
       [STATE_PATH, JSON.stringify(state)],
-      ["/pkg/prompts/plan.md", readFileSync(new URL("../prompts/plan.md", import.meta.url), "utf8")],
-      ["/pkg/prompts/spec.md", readFileSync(new URL("../prompts/spec.md", import.meta.url), "utf8")],
-      ["/pkg/prompts/prover.md", readFileSync(new URL("../prompts/prover.md", import.meta.url), "utf8")],
+      ...readdirSync(new URL("../prompts/", import.meta.url)).map((name): [string, string] => [
+        "/pkg/prompts/" + name,
+        readFileSync(new URL("../prompts/" + name, import.meta.url), "utf8"),
+      ]),
       ["/repo/.pi/pipe/work/r-1/Spec/Item.lean", "theorem add_zero' : (0 : Nat) + 2 = 2 := by sorry\n"],
       ["/repo/.pi/pipe/work/r-1/Spec/Item.Probe.lean", "theorem add_zero' : (0 : Nat) + 2 = 2 := by simp\n"],
       ["/repo/.pi/pipe/work/r-1/Spec/Anchors.lean", "#guard (0 + 2) = 2\n"],
