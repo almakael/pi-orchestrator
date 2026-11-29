@@ -24,8 +24,12 @@ def sharedClaims (items : List (String × List String)) : List (String × List S
     let ids := ownersOf items p
     if ids.length > 1 then some (p, ids) else none
 
-/-- The first owner in plan order keeps the path; everyone else loses it. -/
+/-- The first owner in plan order keeps a shared path; everyone else loses it. A directory hint or a
+path nobody else claims is never touched, because it was never shared. -/
 def repairClaims (items : List (String × List String)) : List (String × List String) :=
-  items.map fun it => (it.1, (claimsOf it.2).filter fun p => (ownersOf items p).head? = some it.1)
+  items.map fun it =>
+    (it.1, it.2.filter fun p =>
+      let ids := ownersOf items p
+      (claimsOf [p]).isEmpty || ids.length ≤ 1 || ids.head? = some it.1)
 
 end Pipe
