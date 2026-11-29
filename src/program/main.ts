@@ -128,7 +128,8 @@ function record(item: Item, gates: GateResult[]): void {
 }
 
 /** Advance, or fail back. Attempts are consumed here, never by a model. */
-function move(state: RunState, item: Item, event: "advance" | "fail", failure?: string): void {
+// Optional parameters without a default are counted as required by the guest typechecker: always give one.
+function move(state: RunState, item: Item, event: "advance" | "fail", failure: string | undefined = undefined): void {
   const stage = item.status as Stage;
   const counter = stage === "spec" ? "spec" : stage === "specReview" ? "specReview" : stage === "codeReview" ? "codeReview" : "proof";
   const limit = LIMITS[counter];
