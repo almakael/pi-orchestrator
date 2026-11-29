@@ -1,0 +1,6 @@
+name = "pipe-core"
+version = "0.1.0"
+defaultTargets = ["Pipe"]
+
+[[lean_lib]]
+name = "Pipe"

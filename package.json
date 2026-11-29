@@ -23,7 +23,9 @@
   "scripts": {
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "test": "vitest run",
-    "build": "tsc -p tsconfig.build.json && node scripts/build.mjs"
+    "build": "tsc -p tsconfig.build.json && node scripts/build.mjs",
+    "conformance": "node scripts/conformance.mjs",
+    "verify": "npm run build && npm test && npm run conformance"
   },
   "dependencies": {
     "pi-fabric": "^0.140.0"
