@@ -3,7 +3,7 @@ import { parseConfig, type Config } from "../shared/config.js";
 import { judgeProbe, judgeShell, shellGates, tail, type GateVars, type ShellGate } from "../shared/gates.js";
 import { checkAxioms, checkProbes, extractTheorems, findAxioms, findSorry } from "../shared/leanstmt.js";
 import { apply } from "../shared/transitions.js";
-import { allDone, answerQuestion, digest, layout, nextReadyItem, openQuestions, overlaps, parseStatus, repairClaims, reportLine, stepItem } from "../shared/state-core.js";
+import { allDone, answerQuestion, digest, layout, modified, nextReadyItem, openQuestions, overlaps, parseStatus, repairClaims, reportLine, stepItem } from "../shared/state-core.js";
 import type { GateResult, Item, RunState, Stage, TickOutput } from "../shared/types.js";
 
 const START = Date.now();
@@ -218,6 +218,12 @@ async function changed(state: RunState, item: Item): Promise<string[]> {
   // -uall: without it git collapses a new directory into one entry and the gates never see the probe.
   const out = await sh("git -C " + q(worktree(state, item)) + " status --porcelain -uall", 30_000);
   return parseStatus(out.output);
+}
+
+/** Tracked files the worktree changed in place; the spec stage is allowed to add, not to rewrite. */
+async function rewritten(state: RunState, item: Item): Promise<string[]> {
+  const out = await sh("git -C " + q(worktree(state, item)) + " status --porcelain -uall", 30_000);
+  return modified(out.output);
 }
 
 async function prompt(home: string, name: string): Promise<string> {
@@ -445,6 +451,7 @@ async function tick(state: RunState, cfg: Config, home: string): Promise<TickOut
     item.digests.anchorsPath = specLayout.anchors ?? "";
     item.digests.probeFile = specLayout.probe ?? "";
     const declared = value.specFiles.every((f) => item.files.includes(f));
+    const inPlace = await rewritten(state, item);
     const outside = state.items
       .filter((other) => other.id !== item.id)
       .flatMap((other) => overlaps(item.files, other.files));
@@ -458,6 +465,7 @@ async function tick(state: RunState, cfg: Config, home: string): Promise<TickOut
       { name: "probe_declared", risk: "hard", verdict: specLayout.probe !== null ? "green" : "red", detail: specLayout.probe ?? "no Spec/<Name>.Probe.lean" },
       { name: "files_declared", risk: "hard", verdict: declared ? "green" : "red", detail: declared ? "" : "agent named files it did not write" },
       { name: "files_disjoint", risk: "hard", verdict: outside.length === 0 ? "green" : "red", detail: outside.join(", ") },
+      { name: "adds_only", risk: "hard", verdict: inPlace.length === 0 ? "green" : "red", detail: inPlace.join(", ") },
     ];
     const shell = await stageGates(cfg.profile, "spec", gateVars(state, item, cfg), cfg, state, item);
     const gates = [...pure, ...shell];

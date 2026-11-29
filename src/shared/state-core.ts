@@ -155,6 +155,21 @@ export function parseStatus(output: string): string[] {
   return out.sort();
 }
 
+/**
+ * Paths git reports as changed in place. The spec stage may only add files: rewriting a tracked file
+ * means the agent is editing somebody else's artifact, which is how a run silently breaks an earlier one.
+ */
+export function modified(output: string): string[] {
+  const out: string[] = [];
+  for (const line of output.split(String.fromCharCode(10))) {
+    const code = line.slice(0, 2);
+    const path = line.slice(3).trim();
+    if (!path || path.endsWith("/")) continue;
+    if (code.includes("M") || code.includes("D") || code.includes("R")) out.push(path);
+  }
+  return out;
+}
+
 export function reportLine(state: RunState, item: Item | null, note: string): string {
   const head = item ? item.id + " " + item.status : state.run;
   return head + " · " + note;

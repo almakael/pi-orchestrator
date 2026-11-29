@@ -1,11 +1,17 @@
 import { createRun, digestOf, loadState, saveState } from "../src/node/state-io.js";
-import { layout, makeItem, nextReadyItem, overlaps, parseStatus, repairClaims, sharedClaims, stepItem } from "../src/shared/state-core.js";
+import { layout, makeItem, modified, nextReadyItem, overlaps, parseStatus, repairClaims, sharedClaims, stepItem } from "../src/shared/state-core.js";
 import { mkdtemp, mkdir, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 
 const dir = () => mkdtemp(path.join(tmpdir(), "pipe-"));
+
+describe("modified", () => {
+  it("separates edits of tracked files from added ones", () => {
+    expect(modified("A  Spec/N.lean\n M Spec/Old.lean\n?? Demo/X.lean\n D Check.lean\n")).toEqual(["Spec/Old.lean", "Check.lean"]);
+  });
+});
 
 describe("file ownership", () => {
   it("finds paths that two items claim", () => {
