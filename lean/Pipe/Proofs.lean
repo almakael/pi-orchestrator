@@ -37,11 +37,11 @@ theorem repeated_failure_escalates :
 theorem advance_from_new_is_spec : (apply .new .advance 1 false none).status == .spec := by
   decide
 
-/-- A failure during spec work returns to spec; everywhere later it returns to proof. -/
+/-- A failure before or during spec work returns to spec; everywhere later it returns to proof. -/
 theorem failures_go_back_to_the_owning_stage :
     (allStatuses.all fun s =>
       isTerminal s ||
-        (if s == .spec || s == .specReview then
+        (if s == .spec || s == .specReview || s == .new then
             (apply s .fail 1 false none).status == .spec
          else (apply s .fail 1 false none).status == .proof)) = true := by
   decide
