@@ -1,6 +1,7 @@
 import { readFile } from "node:fs/promises";
+import { transform } from "esbuild";
 
-// The program Fabric receives: one self-contained TypeScript text, no imports, no helpers.
+// Fabric runs one self-contained text: modules concatenated, imports stripped, types erased.
 const NL = String.fromCharCode(10);
 const ORDER = [
   "src/shared/types.ts",
@@ -23,5 +24,7 @@ const strip = (text) =>
 export async function bundleProgram() {
   const parts = [];
   for (const file of ORDER) parts.push("// " + file + NL + strip(await readFile(file, "utf8")).trimEnd());
-  return parts.join(NL + NL) + NL + NL + "return await main();" + NL;
+  const source = parts.join(NL + NL);
+  const js = await transform(source, { loader: "ts", format: "esm", target: "es2022" });
+  return js.code + NL + "return await main();" + NL;
 }
