@@ -179,6 +179,88 @@ function promptBody(template: string, vars: Record<string, string>): string {
   return template.replace(/\{\{(\w+)\}\}/g, (_m, k: string) => vars[k] ?? "");
 }
 
+const SPEC_VERDICTS = ["accept", "too_weak", "wrong_meaning", "out_of_scope"] as const;
+
+/** Review engines are interchangeable by design: Jev when configured, a schema-bound agent otherwise. */
+async function specVerdict(state: RunState, cfg: Config, item: Item, specSource: string): Promise<string> {
+  if (cfg.review.engine === "jev") {
+    const verdict = await jev.evaluate({
+      state: { requirement: state.requirement, item: item.title, spec: specSource.slice(0, 6000) },
+      questions: {
+        verdict: {
+          type: "choice",
+          instructions: "Is the Lean statement a faithful and non-trivial formalization of the requirement?",
+          criteria: {
+            accept: "faithful, covers the requirement, not trivially true",
+            too_weak: "true but says less than the requirement asks",
+            wrong_meaning: "formalizes something else or loses a hypothesis",
+            out_of_scope: "solves a different problem",
+          },
+        },
+      },
+    });
+    const choice = verdict.answers.verdict?.choice ?? "wrong_meaning";
+    return (SPEC_VERDICTS as readonly string[]).includes(choice) ? choice : "wrong_meaning";
+  }
+  const tpl = await prompt(input.home, "review");
+  const result = await agents.run({
+    task: promptBody(tpl, { requirement: state.requirement, item: item.title, spec: specSource.slice(0, 8000) }),
+    name: "review-spec-" + item.id,
+    model: cfg.model.review,
+    tools: ["read", "grep", "find", "ls"],
+    readOnly: true,
+    cwd: worktree(state),
+    timeoutMs: Math.min(cfg.agentTimeoutMs, 240_000),
+    schema: {
+      type: "object",
+      required: ["verdict"],
+      additionalProperties: false,
+      properties: {
+        verdict: { type: "string", enum: SPEC_VERDICTS },
+        note: { type: "string" },
+      },
+    },
+  });
+  const value = result.value as { verdict?: string } | undefined;
+  const choice = value?.verdict ?? "wrong_meaning";
+  return (SPEC_VERDICTS as readonly string[]).includes(choice) ? choice : "wrong_meaning";
+}
+
+async function changeVerdict(state: RunState, cfg: Config, item: Item, diff: string): Promise<{ outOfScope: boolean; weakened: boolean; note: string }> {
+  if (cfg.review.engine === "jev") {
+    const verdict = await jev.evaluate({
+      state: { requirement: state.requirement, item: item.title, diff: diff.slice(0, 6000), gates: item.gates },
+      questions: {
+        scope: { type: "noul", instructions: "Does the change touch far more than the item requires?" },
+        proof: { type: "noul", instructions: "Is there evidence the proof was weakened or a statement changed to fit the proof?" },
+      },
+    });
+    return { outOfScope: (verdict.answers.scope?.noul ?? 1) > 0.6, weakened: (verdict.answers.proof?.noul ?? 1) > 0.5, note: "jev" };
+  }
+  const tpl = await prompt(input.home, "code-review");
+  const result = await agents.run({
+    task: promptBody(tpl, { requirement: state.requirement, item: item.title, diff: diff.slice(0, 8000) }),
+    name: "review-code-" + item.id,
+    model: cfg.model.review,
+    tools: ["read", "grep", "find", "ls"],
+    readOnly: true,
+    cwd: worktree(state),
+    timeoutMs: Math.min(cfg.agentTimeoutMs, 240_000),
+    schema: {
+      type: "object",
+      required: ["outOfScope", "weakened"],
+      additionalProperties: false,
+      properties: {
+        outOfScope: { type: "boolean" },
+        weakened: { type: "boolean" },
+        note: { type: "string" },
+      },
+    },
+  });
+  const value = result.value as { outOfScope?: boolean; weakened?: boolean; note?: string } | undefined;
+  return { outOfScope: value?.outOfScope === true, weakened: value?.weakened === true, note: String(value?.note ?? "") };
+}
+
 /** First tick: one planner agent turns the requirement into items with owned files. */
 async function plan(state: RunState, cfg: Config, home: string): Promise<TickOutput> {
   const tpl = await prompt(home, "plan");
@@ -319,22 +401,7 @@ async function tick(state: RunState, cfg: Config, home: string): Promise<TickOut
 
   if (stage === "specReview") {
     const specSource = (await Promise.all(item.files.map((f) => readText(worktree(state) + "/" + f).catch(() => "")))).join("\n");
-    const verdict = await jev.evaluate({
-      state: { requirement: state.requirement, item: item.title, spec: specSource.slice(0, 6000) },
-      questions: {
-        verdict: {
-          type: "choice",
-          instructions: "Is the Lean statement a faithful and non-trivial formalization of the requirement?",
-          criteria: {
-            accept: "faithful, covers the requirement, not trivially true",
-            too_weak: "true but says less than the requirement asks",
-            wrong_meaning: "formalizes something else or loses a hypothesis",
-            out_of_scope: "solves a different problem",
-          },
-        },
-      },
-    });
-    const choice = verdict.answers.verdict?.choice ?? "wrong_meaning";
+    const choice = await specVerdict(state, cfg, item, specSource);
     record(item, [{ name: "spec_review", risk: "soft", verdict: choice === "accept" ? "green" : "red", detail: choice }]);
     if (choice === "accept") {
       move(state, item, "advance");
@@ -401,20 +468,13 @@ async function tick(state: RunState, cfg: Config, home: string): Promise<TickOut
 
   if (stage === "codeReview") {
     const diff = await sh("git -C " + q(worktree(state)) + " diff " + q(state.baseRef) + " --stat=200", 120_000);
-    const verdict = await jev.evaluate({
-      state: { requirement: state.requirement, item: item.title, diff: diff.output.slice(0, 6000), gates: item.gates },
-      questions: {
-        scope: { type: "noul", instructions: "Does the change touch far more than the item requires?" },
-        proof: { type: "noul", instructions: "Is there evidence the proof was weakened or a statement changed to fit the proof?" },
-      },
-    });
-    const scope = verdict.answers.scope?.noul ?? 1;
-    const cheat = verdict.answers.proof?.noul ?? 1;
+    const verdict = await changeVerdict(state, cfg, item, diff.output);
     record(item, [
-      { name: "review_scope", risk: "soft", verdict: scope > 0.6 ? "red" : "green", detail: "out_of_scope=" + scope.toFixed(2) },
-      { name: "review_cheat", risk: "hard", verdict: cheat > 0.5 ? "red" : "green", detail: "weakened=" + cheat.toFixed(2) },
+      { name: "review_scope", risk: "soft", verdict: verdict.outOfScope ? "red" : "green", detail: "outOfScope=" + verdict.outOfScope + " " + verdict.note },
+      { name: "review_cheat", risk: "hard", verdict: verdict.weakened ? "red" : "green", detail: "weakened=" + verdict.weakened },
     ]);
-    const red = hardRed(Object.values(item.gates));
+    const hardNames = ["build", "typecheck", "test", "spec_restored", "spec_unchanged", "probe_not_trivial", "axioms", "anchors", "review_cheat"];
+    const red = hardNames.map((n) => item.gates[n]).find((g) => g !== undefined && g.risk === "hard" && g.verdict === "red");
     if (red) {
       move(state, item, "fail", red.name + ": " + red.detail);
       return { status: "progress", report: reportLine(state, item, "code review red: " + red.name), questions: openQuestions(state), nextTick: item.status !== "escalated" };

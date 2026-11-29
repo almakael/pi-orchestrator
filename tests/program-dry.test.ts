@@ -90,6 +90,8 @@ async function run(code: string, w: World, action = "start", answer?: { id: stri
     run: async (req: { name?: string }) => {
       if (req.name === "plan") return { id: "a1", status: "completed", value: { items: [{ id: "t1", title: "add two", files: ["Spec/Item.lean"] }] } };
       if (req.name?.startsWith("spec-")) return { id: "a2", status: "completed", value: { specFiles: ["Spec/Item.lean"], probeFile: "Spec/Item.Probe.lean", anchorsFile: "Spec/Anchors.lean" } };
+      if (req.name?.startsWith("review-spec-")) return { id: "a4", status: "completed", value: { verdict: "accept", note: "faithful" } };
+      if (req.name?.startsWith("review-code-")) return { id: "a5", status: "completed", value: { outOfScope: false, weakened: false } };
       return { id: "a3", status: "completed", text: "proved" };
     },
   };

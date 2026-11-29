@@ -47,6 +47,18 @@ spec -> specReview -> proof -> antiTamper -> codeReview -> merge -> postMerge
 - A build red overrides any review approval.
 - antiTamper restores the spec files from the spec commit and rebuilds before anything merges.
 
+## Roadmap that is deliberately deferred
+
+After the first green end-to-end run on `fixtures/lean-demo`, formalize the deterministic core in Lean and wire it in:
+
+- `lean/Pipe/Core.lean` - `step : State -> Event -> State`, `ORDER`, `retryTarget`, mirroring `src/shared/transitions.ts`.
+- `lean/Pipe/Theorems.lean` - no forward move on failure, attempts strictly decrease, terminal states absorb advance,
+  resume never returns past the current stage, the same failure twice escalates.
+- `lean/Pipe/Emit.lean` - `#eval` writes `transitions.json` for every status x event x attempts.
+- `tests/conformance.test.ts` - exhaustive: the TS `apply()` equals `transitions.json`.
+
+The honest limit stays written down: the proofs cover the transition table, not the shell gates, the models, git or the runtime.
+
 ## What not to add
 
 No openspec/tasks.md/checkboxes, no second structured-output layer, no web UI, no daemon, no

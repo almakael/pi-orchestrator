@@ -15,6 +15,8 @@ export interface Config {
   agentTimeoutMs: number;
   attempts: { spec: number; specReview: number; proof: number; codeReview: number };
   model: { spec: string; review: string; prover: string };
+  /** Review verdicts: a Jev model when available, a schema-bound agent otherwise. */
+  review: { engine: "agent" | "jev" };
   commands: {
     /** Authoritative build, run on leanHost through flock. */
     build: string;
@@ -43,6 +45,7 @@ export const DEFAULT_CONFIG: Config = {
   agentTimeoutMs: 9 * 60 * 1000,
   attempts: { spec: 2, specReview: 2, proof: 3, codeReview: 2 },
   model: { spec: "deepseek/deepseek-flash", review: "deepseek/deepseek-flash", prover: "deepseek/deepseek-flash" },
+  review: { engine: "agent" },
   commands: {
     build: "lake build -j2",
     checkFile: "lake env lean",
@@ -121,6 +124,15 @@ export function parseConfig(raw: unknown): { ok: true; config: Config } | { ok: 
         if (n === null) return { ok: false, error: "config.attempts." + k + ": expected 1..9" };
         target[k] = n;
       }
+    }
+  }
+  if (r.review !== undefined) {
+    const v = r.review;
+    if (typeof v !== "object" || v === null) return { ok: false, error: "config.review: expected an object" };
+    const engine = (v as Record<string, unknown>).engine;
+    if (engine !== undefined) {
+      if (engine !== "agent" && engine !== "jev") return { ok: false, error: "config.review.engine: expected agent or jev" };
+      c.review.engine = engine;
     }
   }
   if (r.axioms !== undefined) {

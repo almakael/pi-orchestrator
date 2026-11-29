@@ -28,6 +28,13 @@ describe("parseConfig", () => {
     if (!out.ok) expect(out.error).toContain("below tickBudgetMs");
   });
 
+  it("accepts an explicit review engine and rejects an unknown one", () => {
+    const jev = parseConfig({ review: { engine: "jev" } });
+    expect(jev.ok && jev.config.review.engine).toBe("jev");
+    expect(parseConfig({ review: { engine: "gpt" } }).ok).toBe(false);
+    expect(parseConfig({}).ok && (parseConfig({}) as { config: { review: { engine: string } } }).config.review.engine).toBe("agent");
+  });
+
   it("merges partial overrides", () => {
     const out = parseConfig({ concurrency: 1, model: { prover: "anthropic/claude" }, axioms: ["propext"] });
     expect(out.ok).toBe(true);

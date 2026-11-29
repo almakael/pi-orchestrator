@@ -10,7 +10,7 @@ import {
   type FabricProgramRunReplyV1,
 } from "pi-fabric/protocol";
 import { createRun, loadState, runsRoot, saveState } from "../node/state-io.js";
-import type { Question, TickOutput } from "../shared/types.js";
+import type { Profile, Question, TickOutput } from "../shared/types.js";
 
 const HOME = fileURLToPath(new URL("../../", import.meta.url));
 const CODE = readFileSync(new URL("../program/pipeline.ts.txt", import.meta.url), "utf8");
@@ -30,6 +30,25 @@ interface Chain {
 }
 
 const chains = new Map<string, Chain>();
+
+/** Project config is optional; a missing or broken file never blocks a run. */
+function projectProfile(repo: string): Profile {
+  try {
+    const raw = JSON.parse(readFileSync(path.join(repo, ".pi", "pipe", "config.json"), "utf8")) as { profile?: string };
+    return raw.profile && ["lean-proof", "lean-research", "ts-code", "equivalence"].includes(raw.profile) ? (raw.profile as Profile) : "lean-proof";
+  } catch {
+    return "lean-proof";
+  }
+}
+
+function projectBaseRef(repo: string): string {
+  try {
+    const raw = JSON.parse(readFileSync(path.join(repo, ".pi", "pipe", "config.json"), "utf8")) as { baseRef?: string };
+    return typeof raw.baseRef === "string" && raw.baseRef ? raw.baseRef : "main";
+  } catch {
+    return "main";
+  }
+}
 
 let API: PiApi;
 
@@ -125,13 +144,27 @@ export default function (pi: PiApi) {
       const [sub = "status", ...rest] = args.trim().split(/\s+/);
       const repo = ctx.cwd;
       if (sub === "new") {
-        const requirement = rest.join(" ").trim();
+        const words = [...rest];
+        let profile: Profile = "lean-proof";
+        const flag = words.indexOf("--profile");
+        if (flag >= 0) {
+          const value = words[flag + 1] as Profile | undefined;
+          if (!value || !["lean-proof", "lean-research", "ts-code", "equivalence"].includes(value)) {
+            ctx.ui.notify("pipe: --profile needs one of lean-proof, lean-research, ts-code, equivalence", "warn");
+            return;
+          }
+          profile = value;
+          words.splice(flag, 2);
+        } else {
+          profile = projectProfile(repo);
+        }
+        const requirement = words.join(" ").trim();
         if (!requirement) {
-          ctx.ui.notify("usage: /pipe new <requirement text>", "warn");
+          ctx.ui.notify("usage: /pipe new [--profile <p>] <requirement text>", "warn");
           return;
         }
-        const { runDir, state } = await createRun({ repo, requirement, profile: "lean-proof", baseRef: "main" });
-        ctx.ui.notify("pipe: started " + state.run + " in " + runDir, "info");
+        const { runDir, state } = await createRun({ repo, requirement, profile, baseRef: projectBaseRef(repo) });
+        ctx.ui.notify("pipe: started " + state.run + " (" + profile + ") in " + runDir, "info");
         void start(ctx, runDir, "start");
         return;
       }
