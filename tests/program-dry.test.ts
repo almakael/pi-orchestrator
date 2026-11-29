@@ -131,6 +131,25 @@ describe("pipeline program", () => {
     expect(w.state.merge.mergedInto).toBe("main");
   });
 
+  it("is deterministic: identical inputs give an identical transition trace", async () => {
+    const code = await bundle();
+    const trace = async () => {
+      const w = world();
+      const seen: string[] = [];
+      let action = "start";
+      for (let i = 0; i < 12; i++) {
+        const out = await run(code, w, action);
+        action = "tick";
+        w.state = JSON.parse(w.files.get(STATE_PATH)!) as RunState;
+        const item = w.state.items[0];
+        seen.push((item?.status ?? "none") + ":" + String(item?.attempts.proof));
+        if (!out.nextTick) break;
+      }
+      return seen;
+    };
+    expect(await trace()).toEqual(await trace());
+  });
+
   it("rejects a trivia statement and eventually escalates", async () => {
     const code = await bundle();
     const w = world({ trivialProbe: true });
