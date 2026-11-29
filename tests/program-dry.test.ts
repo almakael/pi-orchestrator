@@ -63,7 +63,10 @@ function shell(w: World, command: string): { exitCode: number; output: string } 
   if (is("test -d") && is("&& echo present")) return { exitCode: 0, output: "present" };
   if (is("worktree add") || is("rev-parse HEAD")) return { exitCode: 0, output: "commit123" };
   if (is("checkout") && is("--")) return w.tamper ? { exitCode: 1, output: "error: pathspec did not match" } : { exitCode: 0, output: "" };
-  if (is("status --porcelain")) return { exitCode: 0, output: w.tamper ? " M Spec/Item.lean\n?? Proo/Item.lean\n" : "?? Proo/Item.lean\n" };
+  if (is("status --porcelain")) {
+    const files = ["Spec/Item.lean", "Spec/Item.Probe.lean", "Spec/Anchors.lean", "Proo/Item.lean"];
+    return { exitCode: 0, output: files.map((f) => "?? " + f).join("\n") + "\n" };
+  }
   if (is("Probe.lean")) return w.trivialProbe ? { exitCode: 0, output: "" } : { exitCode: 1, output: "error: unsolved goals" };
   if (is("Check.lean")) return { exitCode: 0, output: "'add_zero' depends on axioms: [propext, Classical.choice]" };
   if (is("lake build")) return { exitCode: 0, output: "Built Demo" };
