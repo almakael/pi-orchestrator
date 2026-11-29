@@ -68,7 +68,8 @@ function fire(ctx: Ctx, runDir: string, action: string, answer?: { id: string; v
       log(why);
       resolve(value);
     };
-    const timer = setTimeout(() => done(null, "no reply for " + action + " after 90s"), 90_000);
+    // A tick may spend minutes inside an agent call; the executor deadline (15 min) is the real bound.
+    const timer = setTimeout(() => done(null, "no reply for " + action + " after 15m"), 15 * 60_000);
     const finish = (value: TickOutput | null, why: string) => {
       clearTimeout(timer);
       done(value, why);

@@ -369,8 +369,9 @@ async function tick(state: RunState, cfg: Config, home: string): Promise<TickOut
       task: promptBody(tpl, { requirement: state.requirement, item: item.title, files: item.files.join(", "), category: cfg.profile }),
       name: "spec-" + item.id,
       model: cfg.model.spec,
-      tools: ["read", "grep", "find", "ls", "write", "edit"],
+      tools: ["read", "grep", "find", "ls", "write", "edit", "bash"],
       writableRoots: [worktree(state)],
+      shell: "unconfined",
       cwd: worktree(state),
       timeoutMs: cfg.agentTimeoutMs,
       schema: {
@@ -443,6 +444,7 @@ async function tick(state: RunState, cfg: Config, home: string): Promise<TickOut
       model: cfg.model.prover,
       tools: ["read", "grep", "find", "ls", "write", "edit", "bash"],
       writableRoots: [worktree(state)],
+      shell: "unconfined",
       cwd: worktree(state),
       timeoutMs: cfg.agentTimeoutMs,
     });

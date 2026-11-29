@@ -46,6 +46,8 @@ spec -> specReview -> proof -> antiTamper -> codeReview -> merge -> postMerge
 - The same failure string twice in a row escalates instead of retrying.
 - A build red overrides any review approval.
 - antiTamper restores the spec files from the spec commit and rebuilds before anything merges.
+- Agents that write Lean run with `shell: "unconfined"` because they must call `lake` to iterate. Confinement is
+  not the guarantee here; the restore-plus-rebuild gate is, and it holds regardless of what the agent ran.
 
 ## Roadmap that is deliberately deferred
 
