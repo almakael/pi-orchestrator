@@ -4,7 +4,9 @@ export type Profile = "lean-proof" | "lean-research" | "equivalence" | "ts-code"
 export const STAGES = ["spec", "specReview", "proof", "antiTamper", "codeReview", "merge", "postMerge"] as const;
 export type Stage = (typeof STAGES)[number];
 
-export type Status = "new" | Stage | "done" | "escalated" | "blocked" | "failed" | "cancelled";
+// Runtime-readable list: the Lean model is generated from it, so a new status cannot stay invisible.
+export const STATUSES = ["new", ...STAGES, "done", "escalated", "blocked", "failed", "cancelled"] as const;
+export type Status = (typeof STATUSES)[number];
 
 export type GateRisk = "hard" | "soft";
 export type GateVerdict = "green" | "red" | "skipped";

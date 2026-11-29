@@ -1,19 +1,37 @@
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { apply } from "../dist/shared/transitions.js";
+import { STATUSES } from "../dist/shared/types.js";
+import { EVENTS, apply } from "../dist/shared/transitions.js";
 
-// The TypeScript table and the Lean table must agree on every input, or the proofs are about a
-// different machine than the one that runs. Rows are compared as text, one line per input.
-const statuses = [
-  "new", "spec", "specReview", "proof", "antiTamper", "codeReview", "merge", "postMerge",
-  "done", "escalated", "blocked", "failed", "cancelled",
-];
-const events = ["advance", "fail", "escalate", "block", "cancel", "resume"];
+// Two implementations of one table: the TypeScript one that runs and the Lean one that is proved
+// about. Rows are compared as text, in the same order on both sides. The lists of statuses and
+// events are imported, never re-typed here, so a new stage shows up in the comparison by itself.
+const LEFT_STEPS = [0, 1, 2];
+const WALK_LENGTH = 12;
+const WALKS = 40;
+
+/** Same arithmetic as Pipe.Conformance.walkEvents: no random seed has to travel between languages. */
+function walkEvents(k, length) {
+  const out = [];
+  for (let i = 0; i < length; i++) out.push(EVENTS[(k * 7 + i * 3 + k * i) % EVENTS.length]);
+  return out;
+}
+
+/** The counter carries over between steps, exactly like Pipe.step. */
+function step(state, event) {
+  const out = apply({
+    status: state.status,
+    event,
+    attemptsLeft: state.attempts,
+    repeatedFailure: false,
+  });
+  return { status: out.status, attempts: out.attemptsLeft === undefined ? state.attempts : out.attemptsLeft };
+}
 
 const tsRows = [];
-for (const status of statuses) {
-  for (const event of events) {
-    for (const attemptsLeft of [0, 1, 2]) {
+for (const status of STATUSES) {
+  for (const event of EVENTS) {
+    for (const attemptsLeft of LEFT_STEPS) {
       for (const repeatedFailure of [false, true]) {
         const out = apply({
           status,
@@ -23,8 +41,16 @@ for (const status of statuses) {
           resumeTo: event === "resume" ? "proof" : undefined,
         });
         const left = out.attemptsLeft === undefined ? "-" : String(out.attemptsLeft);
-        tsRows.push(`${status}|${event}|${attemptsLeft}|${repeatedFailure} -> ${out.status}|${left}`);
+        tsRows.push(`one|${status}|${event}|${attemptsLeft}|${repeatedFailure} -> ${out.status}|${left}`);
       }
+    }
+  }
+}
+for (const status of STATUSES) {
+  for (const attempts of LEFT_STEPS) {
+    for (let k = 0; k < WALKS; k++) {
+      const fin = walkEvents(k, WALK_LENGTH).reduce(step, { status, attempts });
+      tsRows.push(`walk|${status}|${attempts}|${k} -> ${fin.status}|${fin.attempts}`);
     }
   }
 }
@@ -50,4 +76,5 @@ if (bad.length > 0) {
   for (const d of bad.slice(0, 10)) console.error(`  ts:   ${d.row}\n  lean: ${d.lean}`);
   process.exit(1);
 }
-console.log(`conformance ok: ${tsRows.length} rows, TypeScript and Lean agree`);
+const walks = tsRows.filter((r) => r.startsWith("walk|")).length;
+console.log(`conformance ok: ${tsRows.length} rows (${walks} walks), TypeScript and Lean agree`);

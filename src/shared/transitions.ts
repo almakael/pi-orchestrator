@@ -2,13 +2,8 @@
 import type { Status, Stage } from "./types.js";
 import { STAGES } from "./types.js";
 
-export type Event =
-  | "advance"
-  | "fail"
-  | "escalate"
-  | "block"
-  | "cancel"
-  | "resume";
+export const EVENTS = ["advance", "fail", "escalate", "block", "cancel", "resume"] as const;
+export type Event = (typeof EVENTS)[number];
 
 export interface NextInput {
   status: Status;

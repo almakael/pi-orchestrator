@@ -1,30 +1,44 @@
 /-! The pipeline's state machine, as Lean sees it.
 
-Mirrors src/shared/transitions.ts one-to-one. Pipe/Proofs.lean proves properties of it;
-scripts/conformance.mjs checks that the two implementations agree on every input. -/
+Statuses and events come from Pipe/Enums.lean, which is generated from the TypeScript arrays, so this
+machine cannot silently describe an older set of stages. Every function below is total and exhaustive:
+adding a constructor is a compile error here, not a silent default. -/
+
+import Pipe.Enums
 
 namespace Pipe
 
-inductive Status
-  | new | spec | specReview | proof | antiTamper | codeReview | merge | postMerge
-  | done | escalated | blocked | failed | cancelled
-  deriving Repr, DecidableEq, BEq, Inhabited
-
-inductive Event
-  | advance | fail | escalate | block | cancel | resume
-  deriving Repr, DecidableEq, BEq, Inhabited
-
 /-- Terminal states never move on their own. -/
 def isTerminal : Status -> Bool
-  | .done | .escalated | .blocked | .failed | .cancelled => true
-  | _ => false
+  | .new => false
+  | .spec => false
+  | .specReview => false
+  | .proof => false
+  | .antiTamper => false
+  | .codeReview => false
+  | .merge => false
+  | .postMerge => false
+  | .done => true
+  | .escalated => true
+  | .blocked => true
+  | .failed => true
+  | .cancelled => true
 
 /-- Where a failed gate sends the item. -/
 def retryTarget : Status -> Status
   | .new => .spec
   | .spec => .spec
   | .specReview => .spec
-  | _ => .proof
+  | .proof => .proof
+  | .antiTamper => .proof
+  | .codeReview => .proof
+  | .merge => .proof
+  | .postMerge => .proof
+  | .done => .done
+  | .escalated => .escalated
+  | .blocked => .blocked
+  | .failed => .failed
+  | .cancelled => .cancelled
 
 /-- Next stage in the fixed order. -/
 def nextStatus : Status -> Status
@@ -36,7 +50,11 @@ def nextStatus : Status -> Status
   | .codeReview => .merge
   | .merge => .postMerge
   | .postMerge => .done
-  | s => s
+  | .done => .done
+  | .escalated => .escalated
+  | .blocked => .blocked
+  | .failed => .failed
+  | .cancelled => .cancelled
 
 structure Out where
   status : Status
@@ -61,5 +79,16 @@ def apply (status : Status) (event : Event) (attempts : Nat) (repeated : Bool)
         if repeated then ⟨.escalated, none⟩
         else if attempts = 0 then ⟨.escalated, none⟩
         else ⟨retryTarget status, some (attempts - 1)⟩
+
+/-- Carried state: the counter survives a step, exactly like in the TypeScript one. -/
+structure State where
+  status : Status
+  attempts : Nat
+  deriving Repr, DecidableEq, BEq
+
+/-- One step. A step that reports a new count stores it; every other step keeps the old value. -/
+def step (st : State) (e : Event) : State :=
+  let out := apply st.status e st.attempts false none
+  { status := out.status, attempts := out.attemptsLeft.getD st.attempts }
 
 end Pipe

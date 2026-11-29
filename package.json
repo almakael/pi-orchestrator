@@ -25,7 +25,9 @@
     "test": "vitest run",
     "build": "tsc -p tsconfig.build.json && node scripts/build.mjs",
     "conformance": "node scripts/conformance.mjs",
-    "verify": "npm run build && npm test && npm run conformance"
+    "verify": "npm run build && npm test && npm run -s gen:lean -- --check && npm run -s lean:audit && npm run -s conformance",
+    "gen:lean": "node scripts/gen-lean-enums.mjs",
+    "lean:audit": "node scripts/lean-audit.mjs"
   },
   "dependencies": {
     "pi-fabric": "^0.140.0"
