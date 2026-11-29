@@ -18,6 +18,8 @@ interface World {
   mergeLocked: number;
   /** Merge fails with a real content conflict, and git names this file. */
   mergeConflict: string | null;
+  /** Pushes to the shared mirror that fail with a ref lock, as a second item would cause. */
+  pushLocked: number;
 }
 
 const STATE_PATH = "/repo/.pi/pipe/runs/r-1/state.json";
@@ -59,6 +61,7 @@ function world(over: Partial<World> = {}): World {
     tamper: false,
     mergeLocked: 0,
     mergeConflict: null,
+    pushLocked: 0,
     ...over,
   };
 }
@@ -69,6 +72,13 @@ function shell(w: World, command: string): { exitCode: number; output: string } 
   if (is("test -d") && is("&& echo present")) return { exitCode: 0, output: "present" };
   if (is("worktree add") || is("rev-parse HEAD")) return { exitCode: 0, output: "commit123" };
   if (is("diff --name-only --diff-filter=U")) return { exitCode: w.mergeConflict ? 0 : 0, output: w.mergeConflict ?? "" };
+  if (is("push --force")) {
+    if (w.pushLocked > 0) {
+      w.pushLocked -= 1;
+      return { exitCode: 1, output: "error: cannot lock ref 'refs/heads/pipe/x': Unable to create lock file: File exists" };
+    }
+    return { exitCode: 0, output: "" };
+  }
   if (is("merge --no-ff")) {
     if (w.mergeConflict) return { exitCode: 1, output: "CONFLICT (content): Merge conflict in " + w.mergeConflict };
     if (w.mergeLocked > 0) {
@@ -196,6 +206,20 @@ describe("pipeline program", () => {
     }
     expect(w.state.items[0]!.status).toBe("escalated");
     expect(w.state.items[0]!.blockedBy.join(" ")).toContain("Demo/Basic.lean");
+  });
+
+  it("waits out a locked mirror instead of failing the gate", async () => {
+    const code = await bundle();
+    const w = world({ pushLocked: 2 });
+    let action = "start";
+    for (let i = 0; i < 12; i++) {
+      const out = await run(code, w, action);
+      action = "tick";
+      w.state = JSON.parse(w.files.get(STATE_PATH)!) as RunState;
+      if (!out.nextTick) break;
+    }
+    expect(w.state.items[0]!.status).toBe("done");
+    expect(w.commands.filter((c) => c.includes("push --force")).length).toBeGreaterThanOrEqual(3);
   });
 
   it("rejects a trivia statement and eventually escalates", async () => {

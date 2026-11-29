@@ -85,7 +85,13 @@ async function syncRemote(state: RunState, item: Item, cfg: Config): Promise<{ o
   const repoName = state.repo.replace(/[\\\\/]+$/, "").split(/[\\\\/]/).pop() ?? "repo";
   const mirror = cfg.remoteRoot + "/" + repoName + ".git";
   const rwt = cfg.remoteRoot + "/work/" + state.run + "/" + slug(item.id);
-  const pushed = await sh("git -C " + q(worktree(state, item)) + " push --force " + q(cfg.leanHost + ":" + mirror) + " " + q(branchOf(state, item)), 180_000);
+  const pushCmd = "git -C " + q(worktree(state, item)) + " push --force " + q(cfg.leanHost + ":" + mirror) + " " + q(branchOf(state, item));
+  // Every item pushes its branch to one shared mirror: two items at once can collide on a ref lock.
+  let pushed = await sh(pushCmd, 180_000);
+  for (let attempt = 0; attempt < 3 && pushed.exitCode !== 0 && /index\.lock|cannot lock ref|failed to lock/i.test(pushed.output); attempt++) {
+    await sh("sleep " + (1 + attempt), 10_000);
+    pushed = await sh(pushCmd, 180_000);
+  }
   if (pushed.exitCode !== 0) return { ok: false, detail: "push failed: " + tail(pushed.output) };
   const sync = [
     "mkdir -p " + q(cfg.remoteRoot + "/work"),
