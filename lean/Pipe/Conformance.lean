@@ -1,4 +1,5 @@
 import Pipe.Item
+import Pipe.Ownership
 
 /-! Prints the machine's behaviour in a canonical text form; scripts/conformance.mjs diffs it against
 the TypeScript implementation. Three levels: single transitions, closed walks where the counter carries
