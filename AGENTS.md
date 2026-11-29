@@ -53,10 +53,11 @@ spec -> specReview -> proof -> antiTamper -> codeReview -> merge -> postMerge
 
 - `lean/Pipe/Model.lean` - `apply : Status -> Event -> Nat -> Bool -> Option Status -> Out`, mirroring
   `src/shared/transitions.ts` one-to-one, plus `isTerminal`, `retryTarget`, `nextStatus`.
-- `lean/Pipe/Proofs.lean` - six theorems, each a closed computation over all 13 statuses x 6 events, so
-  `decide` makes the kernel check every pair: terminal states absorb everything but a targeted resume,
-  a failure costs exactly one attempt, zero attempts escalate, a repeated failure escalates, a new item
-  enters at `spec` and never later, and failures return to the stage that owns them.
+- `lean/Pipe/Proofs.lean` - seven parametric theorems (every status, every event, every attempt count,
+  proved by `cases` + `simp`): terminal states absorb everything but a targeted resume, a failure costs
+  exactly one attempt for any count `n + 1`, zero attempts escalate, a repeated failure escalates,
+  a new item enters at `spec`, failures return to the stage that owns them, and advancing never stays
+  in place (so the stage chain cannot loop).
 - `lean/Pipe/Conformance.lean` + `scripts/conformance.mjs` - `npm run -s conformance` builds the Lean model,
   prints 468 rows (13 statuses x 6 events x 3 attempt counts x repeated yes/no) and diffs them against the
   TypeScript `apply`. Build first: `--run` imports the `.olean`, so a stale build would compare old code.
@@ -67,7 +68,7 @@ The conformance harness earns its keep: the first run found a real divergence (a
 `proof` in the model and to `spec` in TypeScript). Fix the TypeScript or the model, never the test.
 
 The honest limit stays written down: the proofs cover the transition table, not the shell gates, the models, git
-or the runtime, and `decide` checks the enumerated domain, not a symbolic `forall`.
+or the runtime, and the conformance grid is finite even though the theorems are not.
 
 ## What not to add
 
