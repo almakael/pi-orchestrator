@@ -1,5 +1,5 @@
 // .pi/pipe/config.json: read, validate, default. No zod, no schema library.
-import type { Profile } from "./types.js";
+import { PROFILES, type Profile } from "./types.js";
 
 export interface Config {
   profile: Profile;
@@ -60,7 +60,6 @@ export const DEFAULT_CONFIG: Config = {
   agentExtensions: ["donsetch"],
 };
 
-const PROFILES: readonly Profile[] = ["lean-proof", "lean-research", "equivalence", "ts-code"];
 
 function num(v: unknown, lo: number, hi: number): number | null {
   return typeof v === "number" && Number.isInteger(v) && v >= lo && v <= hi ? v : null;

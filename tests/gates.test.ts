@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { judgeProbe, judgeShell, shellGates, tail } from "../src/shared/gates.js";
+import { NO_SHELL_GATES, judgeProbe, judgeShell, shellGates, tail } from "../src/shared/gates.js";
+import { PROFILES } from "../src/shared/types.js";
 
 describe("judgeShell", () => {
   it("reads the JSON verdict line", () => {
@@ -34,6 +35,27 @@ describe("gate declarations", () => {
     const [gate] = shellGates("lean-proof", "proof");
     const cmd = gate!.command({ repo: "/r", specFiles: ["Spec/A.lean"], proofFiles: ["Proo/A.lean"], anchors: "", probeFile: "", build: "lake build", checkFile: "lake env lean", lint: "lean-fmt" });
     expect(cmd).toContain("'Proo/A.lean'");
+  });
+});
+
+describe("gate registry", () => {
+  const stages = ["spec", "proof", "antiTamper", "postMerge"] as const;
+
+  it("every profile declares a hard gate or an explicit reason for every shell stage", () => {
+    for (const profile of PROFILES) {
+      for (const stage of stages) {
+        const gates = shellGates(profile, stage);
+        const reason = NO_SHELL_GATES[profile][stage];
+        if (gates.length === 0) {
+          expect(reason, profile + "/" + stage + " declares neither gates nor a reason").toBeTruthy();
+        } else {
+          expect(reason).toBeUndefined();
+          expect(gates.some((x) => x.risk === "hard"), profile + "/" + stage + " has no hard gate").toBe(true);
+        }
+        const names = gates.map((x) => x.name);
+        expect(new Set(names).size).toBe(names.length);
+      }
+    }
   });
 });
 

@@ -1,11 +1,48 @@
 import { createRun, digestOf, loadState, saveState } from "../src/node/state-io.js";
-import { layout, makeItem, nextReadyItem, parseStatus } from "../src/shared/state-core.js";
+import { layout, makeItem, nextReadyItem, parseStatus, stepItem } from "../src/shared/state-core.js";
 import { mkdtemp, mkdir, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 
 const dir = () => mkdtemp(path.join(tmpdir(), "pipe-"));
+
+describe("stepItem", () => {
+  const limits = { spec: 2, specReview: 2, proof: 3, codeReview: 2 };
+  const core = (over: Partial<Parameters<typeof stepItem>[0]> = {}) => ({
+    status: "spec" as const,
+    attempts: { spec: 0, specReview: 0, proof: 0, codeReview: 0 },
+    lastFailure: null,
+    blockedBy: [],
+    ...over,
+  });
+
+  it("advances and clears blockedBy without charging an attempt", () => {
+    const next = stepItem(core({ blockedBy: ["stale"] }), "advance", false, null, limits);
+    expect(next.status).toBe("specReview");
+    expect(next.attempts.spec).toBe(0);
+    expect(next.blockedBy).toEqual([]);
+  });
+
+  it("charges the counter of the stage that failed, not the target", () => {
+    const next = stepItem(core({ status: "antiTamper" }), "fail", false, "build", limits);
+    expect(next.status).toBe("proof");
+    expect(next.attempts.proof).toBe(1);
+    expect(next.attempts.spec).toBe(0);
+  });
+
+  it("escalates when the attempts of that stage are spent", () => {
+    const spent = core({ attempts: { spec: 2, specReview: 0, proof: 0, codeReview: 0 } });
+    const next = stepItem(spent, "fail", false, "spec_typecheck", limits);
+    expect(next.status).toBe("escalated");
+    expect(next.blockedBy).toEqual(["spec_typecheck"]);
+  });
+
+  it("escalates on the same failure twice even with attempts left", () => {
+    const next = stepItem(core(), "fail", true, "spec_typecheck", limits);
+    expect(next.status).toBe("escalated");
+  });
+});
 
 describe("parseStatus", () => {
   it("keeps individual files and drops collapsed directories", () => {

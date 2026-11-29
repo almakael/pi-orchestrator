@@ -1,5 +1,6 @@
 // Contract types. One source of truth for state.json and the tick I/O.
-export type Profile = "lean-proof" | "lean-research" | "equivalence" | "ts-code";
+export const PROFILES = ["lean-proof", "lean-research", "equivalence", "ts-code"] as const;
+export type Profile = (typeof PROFILES)[number];
 
 export const STAGES = ["spec", "specReview", "proof", "antiTamper", "codeReview", "merge", "postMerge"] as const;
 export type Stage = (typeof STAGES)[number];

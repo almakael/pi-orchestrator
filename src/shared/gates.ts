@@ -107,6 +107,18 @@ const GATES: Record<Profile, Partial<Record<"spec" | "proof" | "antiTamper" | "p
   "ts-code": { proof: [tsTypecheck, tsConformance], antiTamper: [tsTest], postMerge: [tsTypecheck, tsTest, tsConformance] },
 };
 
+/**
+ * Stages that deliberately have no shell gate for a profile, and why. Without this table a missing
+ * declaration is indistinguishable from "everything is fine", so the registry test demands one or
+ * the other for every (profile, stage) pair.
+ */
+export const NO_SHELL_GATES: Record<Profile, Partial<Record<"spec" | "proof" | "antiTamper" | "postMerge", string>>> = {
+  "lean-proof": {},
+  "lean-research": {},
+  equivalence: { spec: "the spec stage is the prover's own statement check, no shell command is defined for it" },
+  "ts-code": { spec: "spec work is checked by pure gates: statements, probe, axioms, declared files" },
+};
+
 export function shellGates(profile: Profile, stage: "spec" | "proof" | "antiTamper" | "postMerge"): ShellGate[] {
   return GATES[profile][stage] ?? [];
 }
