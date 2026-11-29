@@ -21,6 +21,7 @@ def isTerminal : Status -> Bool
 
 /-- Where a failed gate sends the item. -/
 def retryTarget : Status -> Status
+  | .new => .spec
   | .spec => .spec
   | .specReview => .spec
   | _ => .proof
