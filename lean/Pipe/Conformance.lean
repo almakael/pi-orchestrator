@@ -1,8 +1,8 @@
-import Pipe.Model
+import Pipe.Item
 
 /-! Prints the machine's behaviour in a canonical text form; scripts/conformance.mjs diffs it against
-the TypeScript implementation. Two things are checked: every single transition, and closed walks of
-events where the attempt counter has to carry over between steps. -/
+the TypeScript implementation. Three levels: single transitions, closed walks where the counter carries
+over, and item steps where attempts, escalating and `blockedBy` all interact. -/
 
 open Pipe
 
@@ -16,9 +16,30 @@ def eventText : Event -> String
   | .advance => "advance" | .fail => "fail" | .escalate => "escalate"
   | .block => "block" | .cancel => "cancel" | .resume => "resume"
 
+def itemEventText : ItemEvent -> String
+  | .advance => "advance" | .fail => "fail"
+
 def optText : Option Nat -> String
   | none => "-"
   | some n => toString n
+
+def lastText : Option String -> String
+  | none => "null"
+  | some s => s
+
+def attemptsText (a : Attempts) : String :=
+  toString a.spec ++ "," ++ toString a.specReview ++ "," ++ toString a.proof ++ "," ++
+    toString a.codeReview
+
+/-- Only the counter of the current stage is loaded, the rest stay at zero. -/
+def withUsed (s : Status) (n : Nat) : Attempts :=
+  match fieldOf s with
+  | .spec => { spec := n, specReview := 0, proof := 0, codeReview := 0 }
+  | .specReview => { spec := 0, specReview := n, proof := 0, codeReview := 0 }
+  | .codeReview => { spec := 0, specReview := 0, proof := 0, codeReview := n }
+  | _ => { spec := 0, specReview := 0, proof := n, codeReview := 0 }
+
+def defaultLimits : Attempts := { spec := 2, specReview := 2, proof := 3, codeReview := 2 }
 
 def row (s : Status) (e : Event) (a : Nat) (r : Bool) : String :=
   let out := apply s e a r (if e == .resume then some .proof else none)
@@ -35,6 +56,15 @@ def walkRow (s : Status) (a : Nat) (k : Nat) : String :=
   "walk|" ++ statusText s ++ "|" ++ toString a ++ "|" ++ toString k ++ " -> " ++
     statusText fin.status ++ "|" ++ toString fin.attempts
 
+def itemRow (s : Status) (e : ItemEvent) (used : Nat) (last : Option String) : String :=
+  let st : Item := { status := s, attempts := withUsed s used, lastFailure := last, blockedBy := [] }
+  let failure : Option String := if e == .fail then some "boom" else none
+  let repeated : Bool := decide (last = failure) && failure.isSome
+  let out := stepItem defaultLimits repeated failure st e
+  "item|" ++ statusText s ++ "|" ++ itemEventText e ++ "|" ++ toString used ++ "|" ++ lastText last ++ " -> " ++
+    statusText out.status ++ "|" ++ attemptsText out.attempts ++ "|" ++ lastText out.lastFailure ++ "|" ++
+    toString out.blockedBy.length
+
 def main : IO Unit := do
   for s in allStatuses do
     for e in allEvents do
@@ -45,3 +75,8 @@ def main : IO Unit := do
     for a in [0, 1, 2] do
       for k in List.range 40 do
         IO.println (walkRow s a k)
+  for s in allStatuses do
+    for e in [ItemEvent.advance, .fail] do
+      for used in [0, 1, 2, 3] do
+        for last in [none, some "boom", some "other"] do
+          IO.println (itemRow s e used last)

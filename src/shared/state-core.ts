@@ -1,5 +1,39 @@
 // Pure state helpers: no fs, no crypto — the program (guest) uses these too.
-import type { Item, RunState } from "./types.js";
+import { apply } from "./transitions.js";
+import type { Attempts, Item, RunState, Status } from "./types.js";
+
+/** The part of an item that a transition can touch. Mirrored by Pipe.stepItem in Lean. */
+export interface ItemCore {
+  status: Status;
+  attempts: Attempts;
+  lastFailure: string | null;
+  blockedBy: string[];
+}
+
+export function counterFor(status: Status): keyof Attempts {
+  return status === "spec" ? "spec" : status === "specReview" ? "specReview" : status === "codeReview" ? "codeReview" : "proof";
+}
+
+/**
+ * Advance or fail back, consuming exactly one attempt. This is the whole decision: no model, no fs.
+ * Conformance rows compare it against Pipe.stepItem, so a change here has to be made twice on purpose.
+ */
+export function stepItem(core: ItemCore, event: "advance" | "fail", repeated: boolean, failure: string | null, limits: Attempts): ItemCore {
+  if (event === "advance") {
+    const next = apply({ status: core.status, event: "advance" });
+    return { ...core, status: next.status, blockedBy: [] };
+  }
+  const counter = counterFor(core.status);
+  const used = core.attempts[counter];
+  const left = Math.min(limits[counter], 9) - used;
+  const next = apply({ status: core.status, event: "fail", attemptsLeft: left, repeatedFailure: repeated });
+  return {
+    status: next.status,
+    attempts: { ...core.attempts, [counter]: used + 1 },
+    lastFailure: failure,
+    blockedBy: next.status === "escalated" ? [failure ?? "unknown"] : core.blockedBy,
+  };
+}
 
 export function makeItem(id: string, title: string, files: string[]): Item {
   return { id, title, files, status: "new", attempts: { spec: 0, specReview: 0, proof: 0, codeReview: 0 }, digests: {}, gates: {}, lastFailure: null, blockedBy: [], assumptions: [] };

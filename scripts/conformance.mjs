@@ -2,13 +2,15 @@ import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { STATUSES } from "../dist/shared/types.js";
 import { EVENTS, apply } from "../dist/shared/transitions.js";
+import { stepItem } from "../dist/shared/state-core.js";
 
-// Two implementations of one table: the TypeScript one that runs and the Lean one that is proved
-// about. Rows are compared as text, in the same order on both sides. The lists of statuses and
-// events are imported, never re-typed here, so a new stage shows up in the comparison by itself.
+// Two implementations of one machine: the TypeScript one that runs and the Lean one that is proved
+// about. Rows are compared as text in the same order on both sides. The status and event lists are
+// imported, never re-typed, so a new stage appears in the comparison by itself.
 const LEFT_STEPS = [0, 1, 2];
 const WALK_LENGTH = 12;
 const WALKS = 40;
+const LIMITS = { spec: 2, specReview: 2, proof: 3, codeReview: 2 };
 
 /** Same arithmetic as Pipe.Conformance.walkEvents: no random seed has to travel between languages. */
 function walkEvents(k, length) {
@@ -19,27 +21,19 @@ function walkEvents(k, length) {
 
 /** The counter carries over between steps, exactly like Pipe.step. */
 function step(state, event) {
-  const out = apply({
-    status: state.status,
-    event,
-    attemptsLeft: state.attempts,
-    repeatedFailure: false,
-  });
+  const out = apply({ status: state.status, event, attemptsLeft: state.attempts, repeatedFailure: false });
   return { status: out.status, attempts: out.attemptsLeft === undefined ? state.attempts : out.attemptsLeft };
 }
+
+const counterFor = (status) =>
+  status === "spec" ? "spec" : status === "specReview" ? "specReview" : status === "codeReview" ? "codeReview" : "proof";
 
 const tsRows = [];
 for (const status of STATUSES) {
   for (const event of EVENTS) {
     for (const attemptsLeft of LEFT_STEPS) {
       for (const repeatedFailure of [false, true]) {
-        const out = apply({
-          status,
-          event,
-          attemptsLeft,
-          repeatedFailure,
-          resumeTo: event === "resume" ? "proof" : undefined,
-        });
+        const out = apply({ status, event, attemptsLeft, repeatedFailure, resumeTo: event === "resume" ? "proof" : undefined });
         const left = out.attemptsLeft === undefined ? "-" : String(out.attemptsLeft);
         tsRows.push(`one|${status}|${event}|${attemptsLeft}|${repeatedFailure} -> ${out.status}|${left}`);
       }
@@ -51,6 +45,25 @@ for (const status of STATUSES) {
     for (let k = 0; k < WALKS; k++) {
       const fin = walkEvents(k, WALK_LENGTH).reduce(step, { status, attempts });
       tsRows.push(`walk|${status}|${attempts}|${k} -> ${fin.status}|${fin.attempts}`);
+    }
+  }
+}
+for (const status of STATUSES) {
+  for (const event of ["advance", "fail"]) {
+    for (const used of [0, 1, 2, 3]) {
+      for (const last of [null, "boom", "other"]) {
+        const attempts = { spec: 0, specReview: 0, proof: 0, codeReview: 0 };
+        attempts[counterFor(status)] = used;
+        const failure = event === "fail" ? "boom" : null;
+        const repeated = failure !== null && last === failure;
+        const out = stepItem({ status, attempts, lastFailure: last, blockedBy: [] }, event, repeated, failure, LIMITS);
+        const a = out.attempts;
+        tsRows.push(
+          `item|${status}|${event}|${used}|${last === null ? "null" : last} -> ${out.status}|` +
+            `${a.spec},${a.specReview},${a.proof},${a.codeReview}|${out.lastFailure === null ? "null" : out.lastFailure}|` +
+            `${out.blockedBy.length}`,
+        );
+      }
     }
   }
 }
@@ -77,4 +90,5 @@ if (bad.length > 0) {
   process.exit(1);
 }
 const walks = tsRows.filter((r) => r.startsWith("walk|")).length;
-console.log(`conformance ok: ${tsRows.length} rows (${walks} walks), TypeScript and Lean agree`);
+const items = tsRows.filter((r) => r.startsWith("item|")).length;
+console.log(`conformance ok: ${tsRows.length} rows (${walks} walks, ${items} item steps), TypeScript and Lean agree`);

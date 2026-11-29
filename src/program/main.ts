@@ -3,7 +3,7 @@ import { parseConfig, type Config } from "../shared/config.js";
 import { judgeProbe, judgeShell, shellGates, tail, type GateVars, type ShellGate } from "../shared/gates.js";
 import { checkAxioms, checkProbes, extractTheorems, findAxioms, findSorry } from "../shared/leanstmt.js";
 import { apply } from "../shared/transitions.js";
-import { allDone, answerQuestion, digest, layout, nextReadyItem, openQuestions, parseStatus, reportLine } from "../shared/state-core.js";
+import { allDone, answerQuestion, digest, layout, nextReadyItem, openQuestions, parseStatus, reportLine, stepItem } from "../shared/state-core.js";
 import type { GateResult, Item, RunState, Stage, TickOutput } from "../shared/types.js";
 
 const START = Date.now();
@@ -131,27 +131,12 @@ function record(item: Item, gates: GateResult[]): void {
 /** Advance, or fail back. Attempts are consumed here, never by a model. */
 // Optional parameters without a default are counted as required by the guest typechecker: always give one.
 function move(state: RunState, item: Item, event: "advance" | "fail", failure: string | undefined = undefined): void {
-  const stage = item.status as Stage;
-  const counter = stage === "spec" ? "spec" : stage === "specReview" ? "specReview" : stage === "codeReview" ? "codeReview" : "proof";
-  const limit = LIMITS[counter];
-  const used = item.attempts[counter] ?? 0;
-  const repeatedFailure = failure !== undefined && item.lastFailure === failure;
-  if (event === "advance") {
-    const next = apply({ status: item.status, event: "advance" });
-    item.status = next.status;
-    item.blockedBy = [];
-    return;
-  }
-  const next = apply({
-    status: item.status,
-    event: "fail",
-    attemptsLeft: Math.min(limit, 9) - used,
-    repeatedFailure,
-  });
-  item.attempts[counter] = used + 1;
-  item.lastFailure = failure ?? null;
+  const repeated = failure !== undefined && item.lastFailure === failure;
+  const next = stepItem(item, event, repeated, failure ?? null, LIMITS);
   item.status = next.status;
-  if (next.status === "escalated") item.blockedBy = [failure ?? "unknown"];
+  item.attempts = next.attempts;
+  item.lastFailure = next.lastFailure;
+  item.blockedBy = next.blockedBy;
 }
 
 /** "default" mode keeps the run moving: the question is recorded and answered with proceed. */
