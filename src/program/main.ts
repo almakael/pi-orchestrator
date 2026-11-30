@@ -241,18 +241,19 @@ async function rewritten(state: RunState, item: Item): Promise<string[]> {
  * items touching that one line is a merge conflict nobody can act on. Runs after a merge, before the
  * post-merge build, and commits only when the file actually changed.
  */
-async function wireSpec(state: RunState): Promise<string> {
-  const listing = await sh("cd " + q(state.repo) + " && git ls-files '*.lean'", 60_000);
+async function wireSpec(dir: string, extra: string[] = []): Promise<string> {
+  const listing = await sh("cd " + q(dir) + " && git ls-files '*.lean'", 60_000);
   const files = listing.output.split(String.fromCharCode(10)).map((f) => f.trim()).filter((f) => f.endsWith(".lean"));
   const sources: string[] = [];
-  for (const file of files.slice(0, 500)) sources.push(await readText(state.repo + "/" + file).catch(() => ""));
-  const path = state.repo + "/lakefile.toml";
+  for (const file of files.slice(0, 500)) sources.push(await readText(dir + "/" + file).catch(() => ""));
+  const modules = [...new Set([...specImports(sources), ...extra])].sort();
+  const path = dir + "/lakefile.toml";
   const before = await readText(path).catch(() => "");
-  const after = withSpecGlobs(before, specImports(sources));
+  const after = withSpecGlobs(before, modules);
   if (after === before) return "";
   await writeText(path, after);
-  await sh("git -C " + q(state.repo) + " add lakefile.toml && git -C " + q(state.repo) + " -c user.name=pi-orchestrator -c user.email=pipe@localhost commit -q -m " + q("wire: spec library from imports"), 120_000);
-  return specImports(sources).join(", ");
+  await sh("git -C " + q(dir) + " add lakefile.toml && git -C " + q(dir) + " -c user.name=pi-orchestrator -c user.email=pipe@localhost commit -q -m " + q("wire: spec library from imports"), 120_000);
+  return modules.join(", ");
 }
 
 async function prompt(home: string, name: string): Promise<string> {
@@ -523,10 +524,14 @@ async function runStage(state: RunState, cfg: Config, home: string, item: Item):
     const declared = value.specFiles.every((f) => item.files.includes(f));
     // Rewriting the item's own spec artifacts is normal on a re-run; rewriting anything else is not.
     const own = new Set([...value.specFiles, value.probeFile, value.anchorsFile]);
-    const inPlace = (await rewritten(state, item)).filter((f) => !own.has(f));
+    // lakefile.toml is pipeline-owned: the Spec library is derived, not written by an agent.
+    const inPlace = (await rewritten(state, item)).filter((f) => !own.has(f) && f !== "lakefile.toml");
     const outside = state.items
       .filter((other) => other.id !== item.id)
       .flatMap((other) => overlaps(item.files, other.files));
+    // Wire the Spec library in this worktree first: the probe and the proof import these modules,
+    // and `lake build <module>` only knows targets a library declares.
+    await wireSpec(worktree(state, item), specLayout.spec.map((f) => f.replace(/\.lean$/, "").replace(/\//g, ".")));
     const specSource = (await Promise.all(value.specFiles.map((f) => readText(worktree(state, item) + "/" + f).catch(() => "")))).join("\n");
     const probeSource = await readText(worktree(state, item) + "/" + value.probeFile).catch(() => "");
     const theorems = extractTheorems(specSource);
@@ -676,7 +681,7 @@ async function runStage(state: RunState, cfg: Config, home: string, item: Item):
       return { status: "progress", report: reportLine(state, item, "merge conflict"), questions: openQuestions(state), nextTick: item.status !== "escalated" };
     }
     state.merge.mergedInto = state.baseRef;
-    const wired = await wireSpec(state);
+    const wired = await wireSpec(state.repo);
     const post = await stageGates(cfg.profile, "postMerge", vars, cfg, state, item);
     record(item, post);
     const red = hardRed(post);
