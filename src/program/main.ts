@@ -3,7 +3,7 @@ import { parseConfig, type Config } from "../shared/config.js";
 import { judgeProbe, judgeShell, shellGates, tail, type GateVars, type ShellGate } from "../shared/gates.js";
 import { checkAxioms, checkProbes, extractTheorems, findAxioms, findSorry } from "../shared/leanstmt.js";
 import { apply } from "../shared/transitions.js";
-import { allDone, answerQuestion, digest, layout, modified, nextReadyItem, openQuestions, overlaps, parseStatus, repairClaims, reportLine, stepItem } from "../shared/state-core.js";
+import { allDone, answerQuestion, digest, layout, modified, nextReadyItem, openQuestions, overlaps, parseStatus, readyBatch, repairClaims, reportLine, stepItem } from "../shared/state-core.js";
 import type { GateResult, Item, RunState, Stage, TickOutput } from "../shared/types.js";
 
 const START = Date.now();
@@ -403,7 +403,8 @@ async function plan(state: RunState, cfg: Config, home: string): Promise<TickOut
 
 async function tick(state: RunState, cfg: Config, home: string): Promise<TickOutput> {
   if (state.items.length === 0) return plan(state, cfg, home);
-  const batch = readyBatch(state, cfg.concurrency);
+  const parked = openQuestions(state).map((q) => q.item).filter((x): x is string => typeof x === "string");
+  const batch = readyBatch(state.items, parked, cfg.concurrency);
   if (batch.length === 0) {
     if (allDone(state)) {
       state.status = "done";
@@ -448,18 +449,6 @@ async function tick(state: RunState, cfg: Config, home: string): Promise<TickOut
 
 function cloneState(state: RunState): RunState {
   return JSON.parse(JSON.stringify(state)) as RunState;
-}
-
-/**
- * Items that may advance in one tick: plan order, parked items never, merge always alone. The order is
- * the order of state.items, so the same plan always produces the same sequence of patches.
- */
-function readyBatch(state: RunState, limit: number): Item[] {
-  const parked = new Set(openQuestions(state).map((q) => q.item).filter((x): x is string => typeof x === "string"));
-  const ready = state.items.filter((i) => !["done", "escalated", "blocked", "cancelled"].includes(i.status) && !parked.has(i.id));
-  const exclusive = ready.find((i) => i.status === "merge" || i.status === "postMerge");
-  if (exclusive) return [exclusive];
-  return ready.slice(0, Math.max(1, Math.min(limit, 4)));
 }
 
 /** One stage for one item. Mutates only the state and the item it is given, which is what makes batching safe. */

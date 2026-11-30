@@ -170,6 +170,21 @@ export function modified(output: string): string[] {
   return out;
 }
 
+/** Statuses that never advance by themselves: the batch skips them. */
+const TERMINAL = new Set(["done", "escalated", "blocked", "cancelled", "failed"]);
+
+/**
+ * Items that may advance in one tick: plan order, merge alone, parked items never, cap four.
+ * Pure and mirrored by Pipe.batch, so more than one item may advance at the same time safely.
+ */
+export function readyBatch<T extends { id: string; status: string }>(items: T[], parked: string[], limit: number): T[] {
+  const skip = new Set(parked);
+  const ready = items.filter((i) => !TERMINAL.has(i.status) && !skip.has(i.id));
+  const exclusive = ready.find((i) => i.status === "merge" || i.status === "postMerge");
+  if (exclusive) return [exclusive];
+  return ready.slice(0, Math.max(1, Math.min(limit, 4)));
+}
+
 export function reportLine(state: RunState, item: Item | null, note: string): string {
   const head = item ? item.id + " " + item.status : state.run;
   return head + " · " + note;

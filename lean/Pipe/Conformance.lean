@@ -90,6 +90,15 @@ def sharedRow (plan : List (String × List String)) : String :=
 def repairRow (plan : List (String × List String)) : String :=
   "rp|" ++ planText plan ++ " -> " ++ planText (repairClaims plan)
 
+/-- A small representative set: every rule of the selector is reachable inside it. -/
+def batchStatuses : List Status := [.new, .spec, .specReview, .merge, .postMerge, .done, .escalated]
+
+def batchParks : List (List Nat) := [[], [0], [1]]
+
+def batchRow (statuses : List Status) (parked : List Nat) (limit : Nat) : String :=
+  "batch|" ++ joinText (statuses.map statusText) ++ "|" ++ joinText (parked.map toString) ++ "|" ++
+    toString limit ++ " -> " ++ joinText ((batch statuses parked limit).map toString)
+
 
 def main : IO Unit := do
   for s in allStatuses do
@@ -112,3 +121,9 @@ def main : IO Unit := do
   for plan in plans do
     IO.println (sharedRow plan)
     IO.println (repairRow plan)
+  for a in batchStatuses do
+    for b in batchStatuses do
+      for c in batchStatuses do
+        for park in batchParks do
+          for limit in [1, 2, 4] do
+            IO.println (batchRow [a, b, c] park limit)

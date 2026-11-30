@@ -7,7 +7,7 @@ const repoRoot = fileURLToPath(new URL("..", import.meta.url));
 execFileSync("npx", ["tsc", "-p", "tsconfig.build.json"], { cwd: repoRoot, stdio: ["ignore", "ignore", "inherit"] });
 const { STATUSES } = await import("../dist/shared/types.js");
 const { EVENTS, apply } = await import("../dist/shared/transitions.js");
-const { stepItem, overlaps, sharedClaims, repairClaims } = await import("../dist/shared/state-core.js");
+const { stepItem, overlaps, sharedClaims, repairClaims, readyBatch } = await import("../dist/shared/state-core.js");
 
 // Two implementations of one machine: the TypeScript one that runs and the Lean one that is proved
 // about. Rows are compared as text in the same order on both sides. The status and event lists are
@@ -86,6 +86,24 @@ for (const plan of plans) {
   const shared = sharedClaims(plan);
   tsRows.push(`sh|${planText(plan)} -> ${shared.map((s) => s.path + ":" + join(s.ids)).join(";")}`);
   tsRows.push(`rp|${planText(plan)} -> ${planText(repairClaims(plan).items)}`);
+}
+
+// Same enumeration as Pipe.Conformance.main: statuses, parks, limits, in that nesting.
+const batchStatuses = ["new", "spec", "specReview", "merge", "postMerge", "done", "escalated"];
+const batchParks = [[], [0], [1]];
+for (const a of batchStatuses) {
+  for (const b of batchStatuses) {
+    for (const c of batchStatuses) {
+      const statuses = [a, b, c];
+      const items = statuses.map((status, i) => ({ id: String(i), status }));
+      for (const park of batchParks) {
+        for (const limit of [1, 2, 4]) {
+          const ids = readyBatch(items, park.map(String), limit).map((x) => x.id);
+          tsRows.push(`batch|${statuses.join(",")}|${park.join(",")}|${limit} -> ${ids.join(",")}`);
+        }
+      }
+    }
+  }
 }
 
 const leanDir = fileURLToPath(new URL("../lean", import.meta.url));
