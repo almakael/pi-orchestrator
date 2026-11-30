@@ -565,7 +565,10 @@ async function runStage(state: RunState, cfg: Config, home: string, item: Item):
       return { status: "waiting_human", report: reportLine(state, item, "spec needs answers"), questions: openQuestions(state), nextTick: false };
     }
     const c = await commit(state, item, "spec(" + item.id + "): " + item.title);
-    item.digests.spec = digest(specSource);
+    // The digest has to cover exactly the files the proof stage restores and compares, which are the
+    // ones layout() calls spec files: an extra helper under Spec/ would otherwise look like tampering.
+    const restoreSource = (await Promise.all(specLayout.spec.map((f) => readText(worktree(state, item) + "/" + f).catch(() => "")))).join("\n");
+    item.digests.spec = digest(restoreSource);
     item.digests.specCommit = c.sha;
     move(state, item, "advance");
     return { status: "progress", report: reportLine(state, item, "spec green, " + theorems.length + " statement(s)" + assumed(item)), questions: [], nextTick: true };
