@@ -373,7 +373,8 @@ async function plan(state: RunState, cfg: Config, home: string): Promise<TickOut
           items: {
             type: "object",
             required: ["id", "title", "files"],
-            additionalProperties: false,
+            // Extra fields are ignored: losing a whole run over a stray key is worse than ignoring it.
+            additionalProperties: true,
             properties: {
               id: { type: "string" },
               title: { type: "string" },
@@ -388,6 +389,10 @@ async function plan(state: RunState, cfg: Config, home: string): Promise<TickOut
   });
   const value = result.value as { items: Array<{ id: string; title: string; files: string[] }>; questions?: string[]; assumptions?: string[] } | undefined;
   if (result.status !== "completed" || !value?.items?.length) {
+    // A rejected plan is retried while the run is young; a plan that keeps failing is a real dead end.
+    if (state.ticks < 3) {
+      return { status: "progress", report: reportLine(state, null, "plan rejected, trying again: " + String(result.error ?? "no items").slice(0, 200)), questions: [], nextTick: true };
+    }
     state.status = "failed";
     return { status: "failed", report: "plan failed: " + (result.error ?? "no items"), questions: [], nextTick: false };
   }
