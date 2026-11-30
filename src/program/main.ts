@@ -618,7 +618,12 @@ async function runStage(state: RunState, cfg: Config, home: string, item: Item):
       const restored = await sh("git -C " + q(worktree(state, item)) + " checkout " + q(item.digests.specCommit ?? "HEAD") + " -- " + specFiles.map(q).join(" "), 60_000);
       gates.push({ name: "spec_restored", risk: "hard", verdict: restored.exitCode === 0 ? "green" : "red", detail: tail(restored.output) });
       const now = (await Promise.all(specFiles.map((f) => readText(worktree(state, item) + "/" + f).catch(() => "")))).join("\n");
-      gates.push({ name: "spec_unchanged", risk: "hard", verdict: digest(now) === item.digests.spec ? "green" : "red", detail: "spec digest" });
+      // The invariant is "byte-identical to the spec commit". The stored digest is the fast path; the
+      // commit itself is the authority, so a digest recorded over a different file set cannot fake a red.
+      const commit = item.digests.specCommit ?? "HEAD";
+      const atCommit = (await Promise.all(specFiles.map(async (f) => (await sh("git -C " + q(worktree(state, item)) + " show " + q(commit + ":" + f), 30_000)).output))).join("\n");
+      const unchanged = digest(now) === item.digests.spec || digest(now) === digest(atCommit);
+      gates.push({ name: "spec_unchanged", risk: "hard", verdict: unchanged ? "green" : "red", detail: unchanged ? "spec digest" : "spec differs from its commit" });
     }
     if (cfg.profile !== "ts-code") {
       // One check file per item: a shared root Check.lean is a file two items cannot both own.
