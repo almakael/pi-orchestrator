@@ -9,6 +9,8 @@ const bundle = async (): Promise<string> => bundleProgram();
 interface World {
   files: Map<string, string>;
   commands: string[];
+  /** Prompt text of every agent call, so a hint can be traced into the model. */
+  tasks: string[];
   state: RunState;
   specBody: string;
   probeBody: string;
@@ -61,6 +63,7 @@ function world(over: Partial<World> = {}): World {
       }),
     ]),
     commands: [],
+    tasks: [],
     state,
     specBody: "theorem add_zero' : (0 : Nat) + 2 = 2 := by sorry\n",
     probeBody: "theorem add_zero' : (0 : Nat) + 2 = 2 := by simp\n",
@@ -111,8 +114,14 @@ function shell(w: World, command: string): { exitCode: number; output: string } 
   return { exitCode: 0, output: "" };
 }
 
-async function run(code: string, w: World, action = "start", answer?: { id: string; value: string }) {
-  const input = { home: "/pkg", runDir: "/repo/.pi/pipe/runs/r-1", action, ...(answer ? { answer } : {}) };
+async function run(code: string, w: World, action = "start", answer?: { id: string; value: string }, retry?: { item?: string; hint?: string }) {
+  const input = {
+    home: "/pkg",
+    runDir: "/repo/.pi/pipe/runs/r-1",
+    action,
+    ...(answer ? { answer } : {}),
+    ...(retry ? { retry } : {}),
+  };
   const pi = {
     bash: async ({ command }: { command?: string; cmd?: string }) => shell(w, String(command ?? "")),
     read: async ({ path }: { path: string }) => w.files.get(path) ?? (() => { throw new Error("no file " + path); })(),
@@ -127,7 +136,8 @@ async function run(code: string, w: World, action = "start", answer?: { id: stri
     ls: async () => "",
   };
   const agents = {
-    run: async (req: { name?: string }) => {
+    run: async (req: { name?: string; task?: string }) => {
+      w.tasks.push(String(req.task ?? ""));
       if (req.name === "plan") return { id: "a1", status: "completed", value: { items: w.planItems.map((id) => ({ id, title: "add two " + id, files: ["Spec/" + id + ".lean"] })) } };
       if (req.name?.startsWith("spec-")) {
         const id = req.name.slice("spec-".length);
@@ -268,6 +278,27 @@ describe("pipeline program", () => {
     w.state = JSON.parse(w.files.get(STATE_PATH)!) as RunState;
     for (let i = 0; i < 6 && out.nextTick; i++) out = await tick(code, w);
     expect(w.state.items[0]!.status).toBe("escalated");
+  });
+
+  it("retries an escalated item with a fresh budget and a hint", async () => {
+    const code = await bundle();
+    const w = world({ trivialProbe: true });
+    let out = await run(code, w, "start");
+    w.state = JSON.parse(w.files.get(STATE_PATH)!) as RunState;
+    for (let i = 0; i < 6 && out.nextTick; i++) out = await tick(code, w);
+    const escalated = w.state.items[0]!;
+    expect(escalated.status).toBe("escalated");
+    expect(escalated.failedAt).toBe("spec");
+
+    // A human explains what to do; the same item gets a fresh budget and carries the hint.
+    w.trivialProbe = false;
+    out = await run(code, w, "retry", undefined, { item: "t1", hint: "use a real theorem" });
+    w.state = JSON.parse(w.files.get(STATE_PATH)!) as RunState;
+    const item = w.state.items[0]!;
+    expect(item.status).toBe("specReview");
+    expect(item.failedAt).toBeUndefined();
+    expect(item.hint).toBe("use a real theorem");
+    expect(w.tasks.some((task) => task.includes("use a real theorem"))).toBe(true);
   });
 
   it("catches a prover that edited the spec", async () => {

@@ -15,6 +15,14 @@ shell command, a pure function, or a typed Jev judgment with a threshold in code
       "hostCallTimeouts": { "agents.run": 900000 } } }`
    Without this, ticks are killed mid-stage; state stays consistent, nothing is lost.
 
+## Escalation, and getting out of it
+
+An item that fails the same way twice stops with `escalated` and remembers `failedAt`, the stage that
+ran out. `/pipe retry` clears the attempt counters, drops the stale gates, and sends the item back to
+that stage; `state.json` keeps the hint, and the spec and proof prompts carry it to the model. Without
+a hint the retry is a plain second chance with the same information - the usual result is the same
+failure, which is why the command takes the hint.
+
 ## Parallel items
 
 One run may hold several items, and items of one run advance in parallel up to `concurrency` (1-4,
@@ -28,6 +36,8 @@ repaired at plan time - the first item in plan order keeps the file, the loser g
 
 - `/pipe new <requirement text>` - create a run and start the chain. Returns immediately.
 - `/pipe runs` - every run in the project with its live items (the swarm view).
+- `/pipe retry [item] [hint]` - put an item that ran out of attempts back on the stage that escalated it,
+  with a fresh budget. The hint is stored on the item and shown to the spec and proof agents.
 - `/pipe status [run]` - one run: status, ticks, item states.
 - `/pipe status [run]` - one line: run, status, ticks, items.
 - `/pipe resume [run]` - continue after a stop, a crash or an answer.

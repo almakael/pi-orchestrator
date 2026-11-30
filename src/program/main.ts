@@ -3,7 +3,8 @@ import { parseConfig, type Config } from "../shared/config.js";
 import { judgeProbe, judgeShell, shellGates, tail, type GateVars, type ShellGate } from "../shared/gates.js";
 import { checkAxioms, checkProbes, extractTheorems, findAxioms, findSorry } from "../shared/leanstmt.js";
 import { apply } from "../shared/transitions.js";
-import { allDone, answerQuestion, digest, layout, modified, nextReadyItem, openQuestions, overlaps, parseStatus, readyBatch, repairClaims, reportLine, stepItem } from "../shared/state-core.js";
+import { allDone, answerQuestion, digest, layout, modified, nextReadyItem, openQuestions, overlaps, parseStatus, readyBatch, repairClaims, reportLine, retryItem, stepItem } from "../shared/state-core.js";
+import { STAGES } from "../shared/types.js";
 import type { GateResult, Item, RunState, Stage, TickOutput } from "../shared/types.js";
 
 const START = Date.now();
@@ -153,8 +154,11 @@ function record(item: Item, gates: GateResult[]): void {
 /** Advance, or fail back. Attempts are consumed here, never by a model. */
 // Optional parameters without a default are counted as required by the guest typechecker: always give one.
 function move(state: RunState, item: Item, event: "advance" | "fail", failure: string | undefined = undefined): void {
+  const from = item.status;
   const repeated = failure !== undefined && item.lastFailure === failure;
   const next = stepItem(item, event, repeated, failure ?? null, LIMITS);
+  // An escalated item remembers where it ran out, so /pipe retry can put it back there.
+  if (next.status === "escalated" && (STAGES as readonly string[]).includes(from)) item.failedAt = from as Stage;
   item.status = next.status;
   item.attempts = next.attempts;
   item.lastFailure = next.lastFailure;
@@ -459,7 +463,7 @@ async function runStage(state: RunState, cfg: Config, home: string, item: Item):
   if (stage === "spec") {
     const tpl = await prompt(home, "spec");
     const result = await agents.run({
-      task: promptBody(tpl, { requirement: state.requirement, item: item.title, files: item.files.join(", "), category: cfg.profile }),
+      task: promptBody(tpl, { requirement: state.requirement, item: item.title, files: item.files.join(", "), category: cfg.profile, hint: item.hint ?? "" }),
       name: "spec-" + item.id,
       model: cfg.model.spec,
       tools: ["read", "grep", "find", "ls", "write", "edit", "bash"],
@@ -542,7 +546,7 @@ async function runStage(state: RunState, cfg: Config, home: string, item: Item):
     const tpl = await prompt(home, "prover");
     const specSource = (await Promise.all(item.files.map((f) => readText(worktree(state, item) + "/" + f).catch(() => "")))).join("\n");
     const result = await agents.run({
-      task: promptBody(tpl, { requirement: state.requirement, item: item.title, spec: specSource.slice(0, 8000), failure: item.lastFailure ?? "" }),
+      task: promptBody(tpl, { requirement: state.requirement, item: item.title, spec: specSource.slice(0, 8000), failure: item.lastFailure ?? "", hint: item.hint ?? "" }),
       name: "prover-" + item.id,
       model: cfg.model.prover,
       tools: ["read", "grep", "find", "ls", "write", "edit", "bash"],
@@ -664,6 +668,11 @@ export async function main(): Promise<TickOutput> {
   const cfg = await loadConfig(state.repo);
   LIMITS = cfg.attempts;
   if (input.action === "answer" && input.answer) answerQuestion(state, input.answer.id, input.answer.value);
+  if (input.action === "retry") {
+    const id = input.retry?.item ?? state.items.find((i) => i.failedAt)?.id ?? "";
+    const res = retryItem(state, id, input.retry?.hint ?? "");
+    if (!res.ok) return { status: "failed", report: "retry: " + res.error, questions: openQuestions(state), nextTick: false };
+  }
   if (input.action === "selftest") {
     const log = await selftest(state, cfg);
     const failed = log.some((l) => l.includes("NO") || l.includes("RED ("));

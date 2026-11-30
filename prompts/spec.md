@@ -6,6 +6,7 @@ Requirement:
 Item: {{ item }}
 Files this item owns: {{ files }}
 Project kind: {{ category }}
+Human hint (may be empty, follow it if it does not conflict with the requirement): {{ hint }}
 
 The Lean project already exists in this worktree: `lakefile.toml`, `lean-toolchain` and the modules under
 `Demo/` are given. Do not create, replace or edit them, and do not add new dependencies. Your work is exactly

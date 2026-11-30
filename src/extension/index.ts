@@ -52,7 +52,9 @@ function projectBaseRef(repo: string): string {
 
 let API: PiApi;
 
-function fire(ctx: Ctx, runDir: string, action: string, answer?: { id: string; value: string }): Promise<TickOutput | null> {
+type Retry = { item?: string; hint?: string };
+
+function fire(ctx: Ctx, runDir: string, action: string, answer?: { id: string; value: string }, retry?: Retry): Promise<TickOutput | null> {
   const log = (line: string) => {
     try {
       appendFileSync(path.join(runDir, "report.log"), "fire " + line + "\n");
@@ -78,7 +80,7 @@ function fire(ctx: Ctx, runDir: string, action: string, answer?: { id: string; v
     try {
       API.events.emit(FABRIC_PROGRAM_RUN_EVENT, {
         code: CODE,
-        input: answer ? { home: HOME, runDir, action, answer } : { home: HOME, runDir, action },
+        input: { home: HOME, runDir, action, ...(answer ? { answer } : {}), ...(retry ? { retry } : {}) },
         reply: (result: FabricProgramRunReplyV1) => {
           if (!result.ok) {
             ctx.ui.notify("pipe: " + result.error, "error");
@@ -125,9 +127,9 @@ function raiseQuestions(ctx: Ctx, runDir: string, questions: Question[]): void {
 }
 
 /** One chain per run: ticks are separate host runs, so a crash loses at most one tick. */
-async function chain(ctx: Ctx, runDir: string, action: string, answer?: { id: string; value: string }): Promise<void> {
+async function chain(ctx: Ctx, runDir: string, action: string, answer?: { id: string; value: string }, retry?: Retry): Promise<void> {
   const existing = chains.get(runDir);
-  if (existing && !existing.stopped && action !== "answer") {
+  if (existing && !existing.stopped && action !== "answer" && action !== "retry") {
     ctx.ui.notify("pipe: " + path.basename(runDir) + " is already running", "warn");
     return;
   }
@@ -135,9 +137,10 @@ async function chain(ctx: Ctx, runDir: string, action: string, answer?: { id: st
   chains.set(runDir, run);
   for (let guard = 0; guard < 200; guard++) {
     if (run.stopped) return;
-    const out = await fire(ctx, runDir, action, answer);
+    const out = await fire(ctx, runDir, action, answer, retry);
     action = "tick";
     answer = undefined;
+    retry = undefined;
     if (!out) return;
     ctx.ui.notify(out.report, out.status === "failed" ? "error" : "info");
     try {
@@ -154,9 +157,9 @@ async function chain(ctx: Ctx, runDir: string, action: string, answer?: { id: st
   ctx.ui.notify("pipe: chain limit reached, use /pipe resume", "warn");
 }
 
-async function start(ctx: Ctx, runDir: string, action: string, answer?: { id: string; value: string }, wait = false): Promise<void> {
+async function start(ctx: Ctx, runDir: string, action: string, answer?: { id: string; value: string }, wait = false, retry?: Retry): Promise<void> {
   chains.forEach((c) => (c.stopped = false));
-  const running = chain(ctx, runDir, action, answer).finally(() => chains.delete(runDir));
+  const running = chain(ctx, runDir, action, answer, retry).finally(() => chains.delete(runDir));
   if (wait) await running;
   else void running;
 }
@@ -164,7 +167,7 @@ async function start(ctx: Ctx, runDir: string, action: string, answer?: { id: st
 export default function (pi: PiApi) {
   API = pi;
   pi.registerCommand("pipe", {
-    description: "Deterministic pipeline: /pipe new <requirement> | status | resume | answer <id> <text> | abort | selftest",
+    description: "Deterministic pipeline: /pipe new <requirement> | runs | status | retry [item] [hint] | answer <id> <text> | abort | selftest",
     handler: async (args, ctx) => {
       const [sub = "status", ...rest] = args.trim().split(/\s+/);
       const repo = ctx.cwd;
@@ -224,6 +227,17 @@ export default function (pi: PiApi) {
         ctx.ui.notify(rows.join("\n") || "pipe: no runs in this project", rows.length > 0 ? "info" : "warn");
         return;
       }
+      if (sub === "retry") {
+        const runDir = await latestRun(repo);
+        if (!runDir) {
+          ctx.ui.notify("pipe: no runs in this project", "warn");
+          return;
+        }
+        // No item id: the first item that ran out of attempts, which is the usual case.
+        const [item, ...hint] = rest;
+        void start(ctx, runDir, "retry", undefined, false, { item, hint: hint.join(" ") });
+        return;
+      }
       if (sub === "resume") {
         const runDir = rest[0] ? path.join(runsRoot(repo), rest[0]) : await latestRun(repo);
         if (!runDir) {
@@ -266,7 +280,7 @@ export default function (pi: PiApi) {
         ctx.ui.notify("pipe: " + state.run + " cancelled", "warn");
         return;
       }
-      ctx.ui.notify("pipe: new | runs | status | resume | answer | abort | selftest", "info");
+      ctx.ui.notify("pipe: new | runs | status | retry | resume | answer | abort | selftest", "info");
     },
   });
 }

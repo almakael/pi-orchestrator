@@ -1,6 +1,6 @@
 // Pure state helpers: no fs, no crypto — the program (guest) uses these too.
 import { apply, isTerminal } from "./transitions.js";
-import type { Attempts, Item, RunState, Status } from "./types.js";
+import type { Attempts, Item, RunState, Stage, Status } from "./types.js";
 
 /** The part of an item that a transition can touch. Mirrored by Pipe.stepItem in Lean. */
 export interface ItemCore {
@@ -107,6 +107,31 @@ export function digest(text: string): string {
     h2 = Math.imul(h2 ^ (c + i), 0x85ebca6b) >>> 0;
   }
   return "fnv:" + h1.toString(16).padStart(8, "0") + h2.toString(16).padStart(8, "0");
+}
+
+export interface RetryResult {
+  ok: boolean;
+  error?: string;
+  stage?: Stage;
+}
+
+/**
+ * Sends an item that ran out of attempts back to the stage that escalated it, with a fresh budget.
+ * The hint stays on the item and reaches the agents through the prompt; nothing else is touched.
+ */
+export function retryItem(state: RunState, id: string, hint: string): RetryResult {
+  const item = state.items.find((i) => i.id === id);
+  if (!item) return { ok: false, error: "no item " + id };
+  if (!item.failedAt) return { ok: false, error: "item " + id + " did not run out of attempts" };
+  const stage = item.failedAt;
+  item.status = stage;
+  item.attempts = { spec: 0, specReview: 0, proof: 0, codeReview: 0 };
+  item.lastFailure = null;
+  item.blockedBy = [];
+  item.gates = {};
+  item.failedAt = undefined;
+  if (hint) item.hint = hint;
+  return { ok: true, stage };
 }
 
 export function answerQuestion(state: RunState, id: string, value: string): boolean {

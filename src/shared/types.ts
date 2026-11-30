@@ -38,6 +38,10 @@ export interface Item {
   lastFailure: string | null;
   /** Last thing the writing agent said, kept so an empty stage can be explained instead of guessed. */
   lastReply: string | null;
+  /** The stage that ran out of attempts: a retry sends the item back there with a fresh budget. */
+  failedAt?: Stage;
+  /** Last human hint for this item, passed to the agents through the prompt. */
+  hint?: string;
   blockedBy: string[];
   /** Choices an agent made instead of asking. Visible in the report, never a gate. */
   assumptions: string[];
@@ -74,7 +78,7 @@ export interface RunState {
   questions: Question[];
 }
 
-export type TickAction = "start" | "tick" | "answer" | "resume" | "selftest";
+export type TickAction = "start" | "tick" | "answer" | "resume" | "retry" | "selftest";
 
 export interface TickInput {
   /** Absolute path of the installed package, for resolving prompts/. */
@@ -82,6 +86,7 @@ export interface TickInput {
   runDir: string;
   action: TickAction;
   answer?: { id: string; value: string };
+  retry?: { item?: string; hint?: string };
 }
 
 export interface TickOutput {

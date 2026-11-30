@@ -4,6 +4,7 @@ Requirement:
 {{ requirement }}
 
 Item: {{ item }}
+Human hint (may be empty, follow it if it does not conflict with the specification): {{ hint }}
 
 Specification:
 {{ spec }}
