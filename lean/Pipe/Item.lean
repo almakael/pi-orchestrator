@@ -69,8 +69,8 @@ def stepItem (limits : Attempts) (repeated : Bool) (failure : Option String) (st
       { status := out.status
         attempts := bump st.attempts st.status
         lastFailure := failure
-        blockedBy := if out.status == .escalated then [failure.getD "unknown"] else st.blockedBy
-        failedAt := if out.status == .escalated then some st.status else st.failedAt
+        blockedBy := if out.status = .escalated then [failure.getD "unknown"] else st.blockedBy
+        failedAt := if out.status = .escalated then some st.status else st.failedAt
         hint := st.hint }
 
 def zeroAttempts : Attempts := ⟨0, 0, 0, 0⟩
