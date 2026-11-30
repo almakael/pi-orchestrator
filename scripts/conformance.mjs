@@ -7,7 +7,7 @@ const repoRoot = fileURLToPath(new URL("..", import.meta.url));
 execFileSync("npx", ["tsc", "-p", "tsconfig.build.json"], { cwd: repoRoot, stdio: ["ignore", "ignore", "inherit"] });
 const { STATUSES } = await import("../dist/shared/types.js");
 const { EVENTS, apply } = await import("../dist/shared/transitions.js");
-const { stepItem, overlaps, sharedClaims, repairClaims, readyBatch } = await import("../dist/shared/state-core.js");
+const { stepItem, retryCore, overlaps, sharedClaims, repairClaims, readyBatch } = await import("../dist/shared/state-core.js");
 
 // Two implementations of one machine: the TypeScript one that runs and the Lean one that is proved
 // about. Rows are compared as text in the same order on both sides. The status and event lists are
@@ -53,21 +53,53 @@ for (const status of STATUSES) {
     }
   }
 }
+const failedAtGrid = [null, "spec", "proof", "done"];
+const optStatus = (s) => (s === null || s === undefined ? "-" : s);
 for (const status of STATUSES) {
   for (const event of ["advance", "fail"]) {
     for (const used of [0, 1, 2, 3]) {
       for (const last of [null, "boom", "other"]) {
-        const attempts = { spec: 0, specReview: 0, proof: 0, codeReview: 0 };
-        attempts[counterFor(status)] = used;
-        const failure = event === "fail" ? "boom" : null;
-        const repeated = failure !== null && last === failure;
-        const out = stepItem({ status, attempts, lastFailure: last, blockedBy: [] }, event, repeated, failure, LIMITS);
-        const a = out.attempts;
-        tsRows.push(
-          `item|${status}|${event}|${used}|${last === null ? "null" : last} -> ${out.status}|` +
-            `${a.spec},${a.specReview},${a.proof},${a.codeReview}|${out.lastFailure === null ? "null" : out.lastFailure}|` +
-            `${out.blockedBy.length}`,
-        );
+        for (const failedAt of failedAtGrid) {
+          const attempts = { spec: 0, specReview: 0, proof: 0, codeReview: 0 };
+          attempts[counterFor(status)] = used;
+          const failure = event === "fail" ? "boom" : null;
+          const repeated = failure !== null && last === failure;
+          const out = stepItem({ status, attempts, lastFailure: last, blockedBy: [], failedAt: failedAt ?? undefined }, event, repeated, failure, LIMITS);
+          const a = out.attempts;
+          tsRows.push(
+            `item|${status}|${event}|${used}|${last === null ? "null" : last}|${optStatus(failedAt)} -> ${out.status}|` +
+              `${a.spec},${a.specReview},${a.proof},${a.codeReview}|${out.lastFailure === null ? "null" : out.lastFailure}|` +
+              `${out.blockedBy.length}|${optStatus(out.failedAt)}`,
+          );
+        }
+      }
+    }
+  }
+}
+// Same enumeration as Pipe.Conformance.main: statuses, failedAt, old hint, new hint.
+const hintText = (h) => (h === null || h === undefined ? "-" : h);
+for (const status of STATUSES) {
+  for (const failedAt of failedAtGrid) {
+    for (const oldHint of [null, "old"]) {
+      for (const hint of [null, "omega"]) {
+        const item = {
+          status,
+          attempts: { spec: 0, specReview: 0, proof: 0, codeReview: 0 },
+          lastFailure: null,
+          blockedBy: [],
+          failedAt: failedAt ?? undefined,
+          hint: oldHint ?? undefined,
+        };
+        const head = `retry|${status}|${optStatus(failedAt)}|${hintText(oldHint)}|${hintText(hint)}`;
+        const out = retryCore(item, hint ?? "");
+        if (out === null) {
+          tsRows.push(head + " -> -");
+        } else {
+          const a = out.attempts;
+          tsRows.push(
+            head + ` -> ${out.status}|${a.spec},${a.specReview},${a.proof},${a.codeReview}|${hintText(out.hint ?? null)}`,
+          );
+        }
       }
     }
   }

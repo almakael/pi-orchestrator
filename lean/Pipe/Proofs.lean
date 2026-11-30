@@ -1,4 +1,4 @@
-import Pipe.Model
+import Pipe.Item
 
 /-! Machine-checked properties of the transition table.
 
@@ -41,5 +41,32 @@ theorem failures_go_back_to_the_owning_stage (s : Status) (h : isTerminal s = fa
 theorem advance_is_forward (s : Status) (h : isTerminal s = false) (hs : s ≠ .new) :
     (apply s .advance 1 false none).status ≠ s := by
   cases s <;> simp_all [apply, isTerminal, nextStatus]
+
+/-- A retry without a recorded stage is not a decision at all. -/
+theorem retry_needs_a_recorded_stage (st : Item) (hint : Option String) (h : st.failedAt = none) :
+    retryItem st hint = none := by
+  simp [retryItem, h]
+
+/-- A retry lands exactly on the stage that ran out of attempts. -/
+theorem retry_restores_recorded_stage (st : Item) (stage : Status) (hint : Option String)
+    (h : st.failedAt = some stage) : (retryItem st hint).map (fun x => x.status) = some stage := by
+  simp [retryItem, h]
+
+/-- After a retry nothing is left to retry again until a new escalation happens. -/
+theorem retry_clears_failedAt (st : Item) (stage : Status) (hint : Option String)
+    (h : st.failedAt = some stage) : (retryItem st hint).map (fun x => x.failedAt) = some none := by
+  simp [retryItem, h]
+
+/-- A retry hands out the whole budget again, every counter included. -/
+theorem retry_zeroes_attempts (st : Item) (stage : Status) (hint : Option String)
+    (h : st.failedAt = some stage) : (retryItem st hint).map (fun x => x.attempts) = some zeroAttempts := by
+  simp [retryItem, h]
+
+/-- Escalation records the stage it happened at, which is what makes a retry possible. -/
+theorem escalation_records_the_stage (limits : Attempts) (failure : Option String) (st : Item)
+    (h : isTerminal st.status = false) :
+    (stepItem limits true failure st .fail).failedAt = some st.status := by
+  simp only [stepItem]
+  cases hs : st.status <;> simp_all [isTerminal, apply]
 
 end Pipe

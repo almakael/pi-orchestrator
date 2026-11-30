@@ -18,6 +18,10 @@ structure Item where
   attempts : Attempts
   lastFailure : Option String
   blockedBy : List String
+  /-- The stage that ran out of attempts; set by a step that escalates, cleared by a retry. -/
+  failedAt : Option Status
+  /-- Last human hint, kept across retries until a new one arrives. -/
+  hint : Option String
   deriving Repr, DecidableEq, BEq, Inhabited
 
 inductive ItemEvent
@@ -65,6 +69,29 @@ def stepItem (limits : Attempts) (repeated : Bool) (failure : Option String) (st
       { status := out.status
         attempts := bump st.attempts st.status
         lastFailure := failure
-        blockedBy := if out.status == .escalated then [failure.getD "unknown"] else st.blockedBy }
+        blockedBy := if out.status == .escalated then [failure.getD "unknown"] else st.blockedBy
+        failedAt := if out.status == .escalated then some st.status else st.failedAt
+        hint := st.hint }
+
+def zeroAttempts : Attempts := ⟨0, 0, 0, 0⟩
+
+/-- A new hint replaces the old one; an absent or empty hint keeps it. -/
+def hintAfter (old : Option String) (hint : Option String) : Option String :=
+  match hint with
+  | none => old
+  | some h => if h.isEmpty then old else some h
+
+/-- Retry: an item that ran out goes back to the stage recorded in `failedAt`, with a fresh budget.
+Mirrors `retryCore` in src/shared/state-core.ts; the conformance grid compares the two. -/
+def retryItem (st : Item) (hint : Option String) : Option Item :=
+  match st.failedAt with
+  | none => none
+  | some stage =>
+      some { status := stage
+             attempts := zeroAttempts
+             lastFailure := none
+             blockedBy := []
+             failedAt := none
+             hint := hintAfter st.hint hint }
 
 end Pipe

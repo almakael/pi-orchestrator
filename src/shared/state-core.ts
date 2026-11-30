@@ -8,6 +8,10 @@ export interface ItemCore {
   attempts: Attempts;
   lastFailure: string | null;
   blockedBy: string[];
+  /** The stage that ran out of attempts; set by a step that escalates, cleared by a retry. */
+  failedAt?: Status;
+  /** Last human hint, kept across retries until a new one arrives. */
+  hint?: string;
 }
 
 export function counterFor(status: Status): keyof Attempts {
@@ -32,6 +36,25 @@ export function stepItem(core: ItemCore, event: "advance" | "fail", repeated: bo
     attempts: { ...core.attempts, [counter]: used + 1 },
     lastFailure: failure,
     blockedBy: next.status === "escalated" ? [failure ?? "unknown"] : core.blockedBy,
+    // Escalation remembers where it happened; every other step keeps whatever was recorded.
+    failedAt: next.status === "escalated" ? core.status : core.failedAt,
+  };
+}
+
+/**
+ * The whole retry decision, as a pure function: an item that ran out goes back to the stage that
+ * escalated it, with a fresh budget and the new hint. Mirrored by Pipe.retryItem.
+ */
+export function retryCore(core: ItemCore, hint: string): ItemCore | null {
+  if (!core.failedAt) return null;
+  return {
+    ...core,
+    status: core.failedAt,
+    attempts: { spec: 0, specReview: 0, proof: 0, codeReview: 0 },
+    lastFailure: null,
+    blockedBy: [],
+    failedAt: undefined,
+    hint: hint || core.hint,
   };
 }
 
@@ -112,7 +135,7 @@ export function digest(text: string): string {
 export interface RetryResult {
   ok: boolean;
   error?: string;
-  stage?: Stage;
+  stage?: Status;
 }
 
 /**
@@ -123,14 +146,11 @@ export function retryItem(state: RunState, id: string, hint: string): RetryResul
   const item = state.items.find((i) => i.id === id);
   if (!item) return { ok: false, error: "no item " + id };
   if (!item.failedAt) return { ok: false, error: "item " + id + " did not run out of attempts" };
-  const stage = item.failedAt;
-  item.status = stage;
-  item.attempts = { spec: 0, specReview: 0, proof: 0, codeReview: 0 };
-  item.lastFailure = null;
-  item.blockedBy = [];
+  const next = retryCore(item, hint);
+  if (!next) return { ok: false, error: "item " + id + " did not run out of attempts" };
+  const stage = next.status;
+  Object.assign(item, next);
   item.gates = {};
-  item.failedAt = undefined;
-  if (hint) item.hint = hint;
   return { ok: true, stage };
 }
 

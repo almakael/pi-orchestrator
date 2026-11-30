@@ -20,6 +20,14 @@ def eventText : Event -> String
 def itemEventText : ItemEvent -> String
   | .advance => "advance" | .fail => "fail"
 
+def optStatusText : Option Status -> String
+  | none => "-"
+  | some s => statusText s
+
+def hintText : Option String -> String
+  | none => "-"
+  | some s => s
+
 def optText : Option Nat -> String
   | none => "-"
   | some n => toString n
@@ -57,14 +65,16 @@ def walkRow (s : Status) (a : Nat) (k : Nat) : String :=
   "walk|" ++ statusText s ++ "|" ++ toString a ++ "|" ++ toString k ++ " -> " ++
     statusText fin.status ++ "|" ++ toString fin.attempts
 
-def itemRow (s : Status) (e : ItemEvent) (used : Nat) (last : Option String) : String :=
-  let st : Item := { status := s, attempts := withUsed s used, lastFailure := last, blockedBy := [] }
+def itemRow (s : Status) (e : ItemEvent) (used : Nat) (last : Option String)
+    (failedAt : Option Status) : String :=
+  let st : Item := { status := s, attempts := withUsed s used, lastFailure := last, blockedBy := [],
+                     failedAt := failedAt, hint := none }
   let failure : Option String := if e == .fail then some "boom" else none
   let repeated : Bool := decide (last = failure) && failure.isSome
   let out := stepItem defaultLimits repeated failure st e
   "item|" ++ statusText s ++ "|" ++ itemEventText e ++ "|" ++ toString used ++ "|" ++ lastText last ++ " -> " ++
     statusText out.status ++ "|" ++ attemptsText out.attempts ++ "|" ++ lastText out.lastFailure ++ "|" ++
-    toString out.blockedBy.length
+    toString out.blockedBy.length ++ "|" ++ optStatusText out.failedAt
 
 def claimGrid : List (List String) :=
   [["Spec/A.lean"], ["Spec/A.lean", "Demo/Basic.lean"], ["Demo/Basic.lean", "Spec/"]]
@@ -91,6 +101,19 @@ def repairRow (plan : List (String × List String)) : String :=
   "rp|" ++ planText plan ++ " -> " ++ planText (repairClaims plan)
 
 /-- A small representative set: every rule of the selector is reachable inside it. -/
+def failedAtGrid : List (Option Status) := [none, some .spec, some .proof, some .done]
+
+def retryRow (s : Status) (failedAt : Option Status) (oldHint : Option String)
+    (hint : Option String) : String :=
+  let st : Item := { status := s, attempts := ⟨0, 0, 0, 0⟩, lastFailure := none, blockedBy := [],
+                     failedAt := failedAt, hint := oldHint }
+  let head := "retry|" ++ statusText s ++ "|" ++ optStatusText failedAt ++ "|" ++ hintText oldHint ++
+    "|" ++ hintText hint
+  match retryItem st hint with
+  | none => head ++ " -> -"
+  | some out =>
+      head ++ " -> " ++ statusText out.status ++ "|" ++ attemptsText out.attempts ++ "|" ++ hintText out.hint
+
 def batchStatuses : List Status := [.new, .spec, .specReview, .merge, .postMerge, .done, .escalated]
 
 def batchParks : List (List Nat) := [[], [0], [1]]
@@ -116,7 +139,13 @@ def main : IO Unit := do
     for e in [ItemEvent.advance, .fail] do
       for used in [0, 1, 2, 3] do
         for last in [none, some "boom", some "other"] do
-          IO.println (itemRow s e used last)
+          for failedAt in failedAtGrid do
+            IO.println (itemRow s e used last failedAt)
+  for s in allStatuses do
+    for failedAt in failedAtGrid do
+      for oldHint in [none, some "old"] do
+        for hint in [none, some "omega"] do
+          IO.println (retryRow s failedAt oldHint hint)
   for a in claimGrid do
     for b in claimGrid do
       IO.println (overlapRow a b)

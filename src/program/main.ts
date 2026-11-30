@@ -4,7 +4,6 @@ import { judgeProbe, judgeShell, shellGates, tail, type GateVars, type ShellGate
 import { checkAxioms, checkProbes, extractTheorems, findAxioms, findSorry } from "../shared/leanstmt.js";
 import { apply } from "../shared/transitions.js";
 import { allDone, answerQuestion, digest, layout, modified, openQuestions, overlaps, parseStatus, readyBatch, repairClaims, reportLine, retryItem, stepItem } from "../shared/state-core.js";
-import { STAGES } from "../shared/types.js";
 import type { GateResult, Item, RunState, Stage, TickOutput } from "../shared/types.js";
 
 const START = Date.now();
@@ -154,15 +153,14 @@ function record(item: Item, gates: GateResult[]): void {
 /** Advance, or fail back. Attempts are consumed here, never by a model. */
 // Optional parameters without a default are counted as required by the guest typechecker: always give one.
 function move(state: RunState, item: Item, event: "advance" | "fail", failure: string | undefined = undefined): void {
-  const from = item.status;
   const repeated = failure !== undefined && item.lastFailure === failure;
   const next = stepItem(item, event, repeated, failure ?? null, LIMITS);
-  // An escalated item remembers where it ran out, so /pipe retry can put it back there.
-  if (next.status === "escalated" && (STAGES as readonly string[]).includes(from)) item.failedAt = from as Stage;
   item.status = next.status;
   item.attempts = next.attempts;
   item.lastFailure = next.lastFailure;
   item.blockedBy = next.blockedBy;
+  // stepItem records the stage that ran out, so /pipe retry can put the item back there.
+  item.failedAt = next.failedAt;
 }
 
 /**
