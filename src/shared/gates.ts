@@ -32,7 +32,7 @@ const probeNotTrivial: ShellGate = {
   where: "remote",
   expect: "fail",
   timeoutMs: 300_000,
-  command: (v) => (v.probeFile ? v.checkFile + " '" + v.probeFile + "'" : "false"),
+  command: (v) => (v.probeFile ? v.checkFile + " '" + v.probeFile + "'" : "echo 'no probe file was written' && false"),
 };
 
 const specTypecheck: ShellGate = {
@@ -40,7 +40,7 @@ const specTypecheck: ShellGate = {
   risk: "hard",
   where: "remote",
   timeoutMs: 240_000,
-  command: (v) => v.specFiles.map((f) => v.checkFile + " '" + f + "'").join(" && ") || "false",
+  command: (v) => v.specFiles.map((f) => v.checkFile + " '" + f + "'").join(" && ") || "echo 'no spec file was written' && false",
 };
 
 const proofTypecheck: ShellGate = {
@@ -48,7 +48,7 @@ const proofTypecheck: ShellGate = {
   risk: "hard",
   where: "remote",
   timeoutMs: 600_000,
-  command: (v) => v.proofFiles.map((f) => v.checkFile + " '" + f + "'").join(" && ") || "false",
+  command: (v) => v.proofFiles.map((f) => v.checkFile + " '" + f + "'").join(" && ") || "echo 'no proof file was written' && false",
 };
 
 const lintGate: ShellGate = {
@@ -72,7 +72,7 @@ const anchorsRun: ShellGate = {
   risk: "hard",
   where: "remote",
   timeoutMs: 600_000,
-  command: (v) => (v.anchors ? v.checkFile + " '" + v.anchors + "'" : "false"),
+  command: (v) => (v.anchors ? v.checkFile + " '" + v.anchors + "'" : "echo 'no anchors file was written' && false"),
 };
 
 const tsTypecheck: ShellGate = {

@@ -31,6 +31,14 @@ describe("gate declarations", () => {
     expect(judgeShell({ exitCode: 1, output: "error: unsolved goals" }, "fail").verdict).toBe("green");
   });
 
+  it("says why a gate has nothing to check instead of faking a failure", () => {
+    const vars = { repo: "/r", specFiles: [], proofFiles: [], anchors: "", probeFile: "", build: "lake build", checkFile: "lake env lean", lint: "lean-fmt" };
+    const proof = shellGates("lean-proof", "proof").find((g) => g.name === "proof_typecheck")!;
+    expect(proof.command(vars)).toContain("no proof file was written");
+    const spec = shellGates("lean-proof", "spec").find((g) => g.name === "spec_typecheck")!;
+    expect(spec.command(vars)).toContain("no spec file was written");
+  });
+
   it("quotes file names in commands", () => {
     const [gate] = shellGates("lean-proof", "proof");
     const cmd = gate!.command({ repo: "/r", specFiles: ["Spec/A.lean"], proofFiles: ["Proo/A.lean"], anchors: "", probeFile: "", build: "lake build", checkFile: "lake env lean", lint: "lean-fmt" });

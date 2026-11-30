@@ -523,7 +523,12 @@ async function tick(state: RunState, cfg: Config, home: string): Promise<TickOut
       move(state, item, "fail", "prover failed: " + (result.error ?? result.status));
       return { status: "progress", report: reportLine(state, item, "prover failed"), questions: openQuestions(state), nextTick: item.status !== "escalated" };
     }
-    item.files = [...new Set([...item.files, ...(await changed(state, item))])];
+    const written = await changed(state, item);
+    item.files = [...new Set([...item.files, ...written])];
+    if (written.length === 0) {
+      move(state, item, "fail", "the prover wrote nothing");
+      return { status: "progress", report: reportLine(state, item, "prover wrote nothing"), questions: openQuestions(state), nextTick: item.status !== "escalated" };
+    }
     const vars2 = gateVars(state, item, cfg);
     const gates: GateResult[] = [];
     gates.push(...(await stageGates(cfg.profile, "proof", vars2, cfg, state, item)));
