@@ -489,12 +489,18 @@ async function runStage(state: RunState, cfg: Config, home: string, item: Item):
       move(state, item, "fail", "spec agent failed: " + (result.error ?? result.status));
       return { status: "progress", report: reportLine(state, item, "spec agent failed"), questions: openQuestions(state), nextTick: !("escalated" === item.status) };
     }
-    item.files = [...new Set([...(await changed(state, item)), ...value.specFiles])].sort();
+    // The declared probe and anchors belong to the item too: an unchanged file is invisible to
+    // git status, and without this a re-run over an already merged spec loses its probe.
+    item.files = [...new Set([...(await changed(state, item)), ...value.specFiles, value.probeFile, value.anchorsFile])]
+      .filter(Boolean)
+      .sort();
     const specLayout = layout(item.files);
     item.digests.anchorsPath = specLayout.anchors ?? "";
     item.digests.probeFile = specLayout.probe ?? "";
     const declared = value.specFiles.every((f) => item.files.includes(f));
-    const inPlace = await rewritten(state, item);
+    // Rewriting the item's own spec artifacts is normal on a re-run; rewriting anything else is not.
+    const own = new Set([...value.specFiles, value.probeFile, value.anchorsFile]);
+    const inPlace = (await rewritten(state, item)).filter((f) => !own.has(f));
     const outside = state.items
       .filter((other) => other.id !== item.id)
       .flatMap((other) => overlaps(item.files, other.files));

@@ -24,6 +24,8 @@ interface World {
   pushLocked: number;
   planItems: string[];
   concurrency: number;
+  /** Files of the item already exist on the base branch, so git reports them modified, not new. */
+  trackedSpecs: boolean;
 }
 
 const STATE_PATH = "/repo/.pi/pipe/runs/r-1/state.json";
@@ -74,6 +76,7 @@ function world(over: Partial<World> = {}): World {
     pushLocked: 0,
     planItems: ["t1"],
     concurrency: 1,
+    trackedSpecs: false,
     ...over,
   };
 }
@@ -104,6 +107,8 @@ function shell(w: World, command: string): { exitCode: number; output: string } 
   if (is("status --porcelain")) {
     const id = /work\/r-1\/([^/'"]+)/.exec(command)?.[1] ?? "t1";
     const files = ["Spec/" + id + ".lean", "Spec/" + id + ".Probe.lean", "Spec/" + id + ".Anchors.lean", "Proo/" + id + ".lean"];
+    // A re-run over an already merged spec: the files are tracked and only two of them changed.
+    if (w.trackedSpecs) return { exitCode: 0, output: " M Spec/" + id + ".lean\n M Spec/" + id + ".Anchors.lean\n" };
     return { exitCode: 0, output: files.map((f) => "?? " + f).join("\n") + "\n" };
   }
   if (is("Probe.lean")) return w.trivialProbe ? { exitCode: 0, output: "" } : { exitCode: 1, output: "error: unsolved goals" };
@@ -278,6 +283,20 @@ describe("pipeline program", () => {
     w.state = JSON.parse(w.files.get(STATE_PATH)!) as RunState;
     for (let i = 0; i < 6 && out.nextTick; i++) out = await tick(code, w);
     expect(w.state.items[0]!.status).toBe("escalated");
+  });
+
+  it("accepts a re-run over an already merged spec", async () => {
+    const code = await bundle();
+    const w = world({ trackedSpecs: true });
+    const out = await run(code, w, "start");
+    expect(out.nextTick).toBe(true);
+    await tick(code, w);
+    w.state = JSON.parse(w.files.get(STATE_PATH)!) as RunState;
+    const item = w.state.items[0]!;
+    expect(item.status).toBe("specReview");
+    expect(item.gates["probe_declared"]!.verdict).toBe("green");
+    expect(item.gates["adds_only"]!.verdict).toBe("green");
+    expect(item.digests["probeFile"]).toBe("Spec/t1.Probe.lean");
   });
 
   it("retries an escalated item with a fresh budget and a hint", async () => {
