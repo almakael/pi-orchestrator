@@ -99,7 +99,7 @@ for (const a of batchStatuses) {
       for (const park of batchParks) {
         for (const limit of [1, 2, 4]) {
           const ids = readyBatch(items, park.map(String), limit).map((x) => x.id);
-          tsRows.push(`batch|${statuses.join(",")}|${park.join(",")}|${limit} -> ${ids.join(",")}`);
+          tsRows.push(`batch|${statuses.join(",")}|${park.join(",")}|${limit} -> ${ids.length ? ids.join(",") : "-"}`);
         }
       }
     }

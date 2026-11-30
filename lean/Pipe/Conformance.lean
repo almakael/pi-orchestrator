@@ -97,7 +97,9 @@ def batchParks : List (List Nat) := [[], [0], [1]]
 
 def batchRow (statuses : List Status) (parked : List Nat) (limit : Nat) : String :=
   "batch|" ++ joinText (statuses.map statusText) ++ "|" ++ joinText (parked.map toString) ++ "|" ++
-    toString limit ++ " -> " ++ joinText ((batch statuses parked limit).map toString)
+    toString limit ++ " -> " ++ (match (batch statuses parked limit).map toString with
+      | [] => "-"
+      | l => joinText l)
 
 
 def main : IO Unit := do
