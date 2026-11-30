@@ -266,7 +266,7 @@ export default function (pi: PiApi) {
         ctx.ui.notify("pipe: " + state.run + " cancelled", "warn");
         return;
       }
-      ctx.ui.notify("pipe: new | status | resume | answer | abort | selftest", "info");
+      ctx.ui.notify("pipe: new | runs | status | resume | answer | abort | selftest", "info");
     },
   });
 }
