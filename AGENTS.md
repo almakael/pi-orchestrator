@@ -25,7 +25,8 @@ the item's own spec artifacts. Everything else is still additions-only.
 ## Escalation, and getting out of it
 
 An item that fails the same way twice stops with `escalated` and remembers `failedAt`, the stage that
-ran out. `/pipe retry` clears the attempt counters, drops the stale gates, and sends the item back to
+ran out. Both `failedAt` and `hint` are fields of the Lean `Item` model, and `retryItem` is mirrored
+there and proved: a retry lands on the recorded stage, clears it, and hands out the whole budget. `/pipe retry` clears the attempt counters, drops the stale gates, and sends the item back to
 that stage; `state.json` keeps the hint, and the spec and proof prompts carry it to the model. Without
 a hint the retry is a plain second chance with the same information - the usual result is the same
 failure, which is why the command takes the hint.
