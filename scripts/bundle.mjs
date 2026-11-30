@@ -25,6 +25,8 @@ export async function bundleProgram() {
   const parts = [];
   for (const file of ORDER) parts.push("// " + file + NL + strip(await readFile(file, "utf8")).trimEnd());
   const source = parts.join(NL + NL);
-  const js = await transform(source, { loader: "ts", format: "esm", target: "es2022" });
+  // The guest text has a hard 64 KB budget: whitespace and syntax minification buy ~10 KB back.
+  // Identifiers stay readable on purpose - a crash in the guest has to name what broke.
+  const js = await transform(source, { loader: "ts", format: "esm", target: "es2022", minifyWhitespace: true, minifySyntax: true });
   return js.code + NL + "return await main();" + NL;
 }
