@@ -487,7 +487,7 @@ async function runStage(state: RunState, cfg: Config, home: string, item: Item):
   if (stage === "spec") {
     const tpl = await prompt(home, "spec");
     const result = await agents.run({
-      task: promptBody(tpl, { requirement: state.requirement, item: item.title, files: item.files.join(", "), category: cfg.profile, hint: item.hint ?? "" }),
+      task: promptBody(tpl, { requirement: state.requirement, item: item.title, files: item.files.join(", "), category: cfg.profile, hint: item.hint ?? "", failure: item.lastFailure ?? "" }),
       name: "spec-" + item.id,
       model: cfg.model.spec,
       tools: ["read", "grep", "find", "ls", "write", "edit", "bash"],
