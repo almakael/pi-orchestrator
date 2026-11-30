@@ -35,6 +35,18 @@ const probeNotTrivial: ShellGate = {
   command: (v) => (v.probeFile ? v.checkFile + " '" + v.probeFile + "'" : "echo 'no probe file was written' && false"),
 };
 
+/** Spec modules the other stages import have to exist as build artifacts, not just as files. */
+const specBuild: ShellGate = {
+  name: "spec_build",
+  risk: "hard",
+  where: "remote",
+  timeoutMs: 600_000,
+  command: (v) => {
+    const modules = v.specFiles.map((f) => f.replace(/\.lean$/, "").replace(/\//g, "."));
+    return modules.length === 0 ? "echo 'no spec module to build' && false" : v.build + " " + modules.map((m) => "'" + m + "'").join(" ");
+  },
+};
+
 const specTypecheck: ShellGate = {
   name: "spec_typecheck",
   risk: "hard",
@@ -101,8 +113,8 @@ const tsConformance: ShellGate = {
 };
 
 const GATES: Record<Profile, Partial<Record<"spec" | "proof" | "antiTamper" | "postMerge", ShellGate[]>>> = {
-  "lean-proof": { spec: [probeNotTrivial, specTypecheck], proof: [proofTypecheck, lintGate], antiTamper: [fullBuild], postMerge: [fullBuild, anchorsRun] },
-  "lean-research": { spec: [probeNotTrivial, specTypecheck], proof: [proofTypecheck, lintGate], antiTamper: [fullBuild], postMerge: [fullBuild, anchorsRun] },
+  "lean-proof": { spec: [specBuild, probeNotTrivial, specTypecheck], proof: [proofTypecheck, lintGate], antiTamper: [fullBuild], postMerge: [fullBuild, anchorsRun] },
+  "lean-research": { spec: [specBuild, probeNotTrivial, specTypecheck], proof: [proofTypecheck, lintGate], antiTamper: [fullBuild], postMerge: [fullBuild, anchorsRun] },
   equivalence: { proof: [proofTypecheck], antiTamper: [fullBuild], postMerge: [fullBuild] },
   "ts-code": { proof: [tsTypecheck, tsConformance], antiTamper: [tsTest], postMerge: [tsTypecheck, tsTest, tsConformance] },
 };
