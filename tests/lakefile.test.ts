@@ -29,6 +29,12 @@ describe("lakefile wiring", () => {
     expect(out).toContain('name = "Demo"');
   });
 
+  it("puts Spec into defaultTargets so a plain build compiles it", () => {
+    const out = withSpecGlobs(BASE, ["Spec.A"]);
+    expect(out).toContain('defaultTargets = ["Demo", "Spec"]');
+    expect(withSpecGlobs(out, ["Spec.A"])).toBe(out);
+  });
+
   it("drops the block when nothing is imported", () => {
     const out = withSpecGlobs(BASE, []);
     expect(out).not.toContain('name = "Spec"');

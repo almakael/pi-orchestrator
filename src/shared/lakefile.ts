@@ -24,7 +24,15 @@ export function withSpecGlobs(text: string, modules: string[]): string {
   const generated = wanted.length === 0
     ? []
     : [BLOCK_START + '\nname = "Spec"\nglobs = [' + wanted.map((m) => '"' + m + '"').join(", ") + ']\n'];
-  const rebuilt = [head.replace(/\n+$/, "")].concat(rest.map((b) => b.replace(/^\n+/, "").replace(/\n+$/, "") + "\n"), generated);
+  // A Spec library that is not in defaultTargets is never built by a plain `lake build`, so the
+  // oleans a Check file imports are missing on main even though they existed in the worktree.
+  // shortcut: only a single-line defaultTargets array is rewritten, not a table or a comment form.
+  const wired = wanted.length === 0 ? head : head.replace(/^(defaultTargets\s*=\s*\[)([^\]]*)(\])/m, (_m, open: string, inner: string, close: string) => {
+    const names = inner.split(",").map((s) => s.trim()).filter(Boolean);
+    if (names.includes('"Spec"')) return open + inner + close;
+    return open + [...names, '"Spec"'].join(", ") + close;
+  });
+  const rebuilt = [wired.replace(/\n+$/, "")].concat(rest.map((b) => b.replace(/^\n+/, "").replace(/\n+$/, "") + "\n"), generated);
   const out = rebuilt.join("\n");
   return out.endsWith("\n") ? out : out + "\n";
 }
