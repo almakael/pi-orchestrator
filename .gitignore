@@ -3,3 +3,4 @@ dist/
 .pi/
 fixtures/lean-demo/
 *.log
+lean/.lake/
