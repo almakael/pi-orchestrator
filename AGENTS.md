@@ -15,9 +15,20 @@ shell command, a pure function, or a typed Jev judgment with a threshold in code
       "hostCallTimeouts": { "agents.run": 900000 } } }`
    Without this, ticks are killed mid-stage; state stays consistent, nothing is lost.
 
+## Parallel items
+
+One run may hold several items, and items of one run advance in parallel up to `concurrency` (1-4,
+default 2). Each item works in its own worktree on its own copy of the state; patches are applied in
+plan order, so a run is reproducible regardless of which agent answered first. `merge` and
+`postMerge` always run alone: they touch the shared `main`. Items that claim the same file are
+repaired at plan time - the first item in plan order keeps the file, the loser gets a red
+`claims_shared` gate, and the decision is written to the run assumptions.
+
 ## Commands
 
 - `/pipe new <requirement text>` - create a run and start the chain. Returns immediately.
+- `/pipe runs` - every run in the project with its live items (the swarm view).
+- `/pipe status [run]` - one run: status, ticks, item states.
 - `/pipe status [run]` - one line: run, status, ticks, items.
 - `/pipe resume [run]` - continue after a stop, a crash or an answer.
 - `/pipe answer <id> <text>` - answer a parked question without the dialog.

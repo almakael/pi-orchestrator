@@ -210,6 +210,20 @@ export default function (pi: PiApi) {
         ctx.ui.notify(state.run + " [" + state.status + "] ticks=" + state.ticks + " · " + items, "info");
         return;
       }
+      if (sub === "runs") {
+        // Every run in the project, newest last: a swarm is several runs at once, not just the latest.
+        const root = runsRoot(repo);
+        const dirs = (await readdir(root).catch(() => [] as string[])).sort();
+        const rows: string[] = [];
+        for (const name of dirs) {
+          const state = await loadState(path.join(root, name)).catch(() => null);
+          if (!state) continue;
+          const live = state.items.filter((i) => !["done", "escalated", "blocked", "cancelled"].includes(i.status));
+          rows.push(state.run + " [" + state.status + "] ticks=" + state.ticks + " · " + (live.map((i) => i.id + ":" + i.status).join(" ") || "-"));
+        }
+        ctx.ui.notify(rows.join("\n") || "pipe: no runs in this project", rows.length > 0 ? "info" : "warn");
+        return;
+      }
       if (sub === "resume") {
         const runDir = rest[0] ? path.join(runsRoot(repo), rest[0]) : await latestRun(repo);
         if (!runDir) {
