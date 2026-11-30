@@ -15,7 +15,8 @@ The Lean project already exists in this worktree: `lakefile.toml`, `lean-toolcha
 `Demo/` are given. Do not create, replace or edit them, and do not add new dependencies. Your work is exactly
 `Spec/` plus `Check.lean` at the root.
 
-Never create, replace or edit a file that already exists: not the library root, not the lakefile, not
+Do not run `lake build`: on a Mathlib project it costs minutes and the pipeline builds for you. Writing
+the files is the whole job. Never create, replace or edit a file that already exists: not the library root, not the lakefile, not
 another item's module. The pipeline wires libraries and imports itself. Your work is new files only.
 
 Write, inside the current worktree:
