@@ -72,7 +72,8 @@ def itemRow (s : Status) (e : ItemEvent) (used : Nat) (last : Option String)
   let failure : Option String := if e == .fail then some "boom" else none
   let repeated : Bool := decide (last = failure) && failure.isSome
   let out := stepItem defaultLimits repeated failure st e
-  "item|" ++ statusText s ++ "|" ++ itemEventText e ++ "|" ++ toString used ++ "|" ++ lastText last ++ " -> " ++
+  "item|" ++ statusText s ++ "|" ++ itemEventText e ++ "|" ++ toString used ++ "|" ++ lastText last ++
+    "|" ++ optStatusText failedAt ++ " -> " ++
     statusText out.status ++ "|" ++ attemptsText out.attempts ++ "|" ++ lastText out.lastFailure ++ "|" ++
     toString out.blockedBy.length ++ "|" ++ optStatusText out.failedAt
 
