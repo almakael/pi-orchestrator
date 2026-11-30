@@ -15,6 +15,18 @@ shell command, a pure function, or a typed Jev judgment with a threshold in code
       "hostCallTimeouts": { "agents.run": 900000 } } }`
    Without this, ticks are killed mid-stage; state stays consistent, nothing is lost.
 
+## Mathlib projects
+
+A project that depends on Mathlib is a normal project for the pipeline: pin `lean-toolchain` to
+Mathlib's own version, `require mathlib` from git, run `lake exe cache get` once, then `lake build`.
+Agent stages get slower there (imports, grep over a huge tree), so `agentTimeoutMs` should be at least
+ten minutes and `tickBudgetMs` the largest value the config accepts.
+
+## Gates that run before the others
+
+The spec stage builds its own modules (`spec_build`) before the probe runs: a probe that imports the
+spec module cannot work if that module is not a build target.
+
 ## Definitions, imports, and who owns lakefile.toml
 
 The spec stage owns the objects: if a requirement introduces a function or a predicate, the spec file
