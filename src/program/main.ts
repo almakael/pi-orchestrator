@@ -495,7 +495,9 @@ async function runStage(state: RunState, cfg: Config, home: string, item: Item):
       task: promptBody(tpl, { requirement: state.requirement, item: item.title, files: item.files.join(", "), category: cfg.profile, hint: item.hint ?? "", failure: item.lastFailure ?? "" }),
       name: "spec-" + item.id,
       model: cfg.model.spec,
-      tools: ["read", "grep", "find", "ls", "write", "edit", "bash"],
+      // No shell: a spec stage that can run `lake build` stalls a Mathlib project for minutes. The ban
+      // is the tool set, not a sentence in the prompt, so the model cannot ignore it.
+      tools: ["read", "grep", "find", "ls", "write", "edit"],
       writableRoots: [worktree(state, item)],
       shell: "unconfined",
       cwd: worktree(state, item),
