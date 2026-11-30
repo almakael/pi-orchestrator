@@ -374,7 +374,7 @@ async function plan(state: RunState, cfg: Config, home: string): Promise<TickOut
     const id = raw.id.replace(/[^A-Za-z0-9_-]/g, "").slice(0, 24) || "t" + (state.items.length + 1);
     if (seen.has(id)) continue;
     seen.add(id);
-    state.items.push({ id, title: raw.title, files: raw.files, status: "spec", attempts: { spec: 0, specReview: 0, proof: 0, codeReview: 0 }, digests: {}, gates: {}, lastFailure: null, blockedBy: [], assumptions: [] });
+    state.items.push({ id, title: raw.title, files: raw.files, status: "spec", attempts: { spec: 0, specReview: 0, proof: 0, codeReview: 0 }, digests: {}, gates: {}, lastFailure: null, lastReply: null, blockedBy: [], assumptions: [] });
   }
   const first = state.items[0]!;
   first.assumptions = value.assumptions ?? [];
@@ -525,6 +525,7 @@ async function tick(state: RunState, cfg: Config, home: string): Promise<TickOut
     }
     const written = await changed(state, item);
     item.files = [...new Set([...item.files, ...written])];
+    item.lastReply = String((result as { text?: string }).text ?? "").slice(0, 2000);
     if (written.length === 0) {
       move(state, item, "fail", "the prover wrote nothing");
       return { status: "progress", report: reportLine(state, item, "prover wrote nothing"), questions: openQuestions(state), nextTick: item.status !== "escalated" };

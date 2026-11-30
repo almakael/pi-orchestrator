@@ -76,7 +76,7 @@ export function repairClaims<T extends Claim>(items: T[]): { items: T[]; notes: 
 }
 
 export function makeItem(id: string, title: string, files: string[]): Item {
-  return { id, title, files, status: "new", attempts: { spec: 0, specReview: 0, proof: 0, codeReview: 0 }, digests: {}, gates: {}, lastFailure: null, blockedBy: [], assumptions: [] };
+  return { id, title, files, status: "new", attempts: { spec: 0, specReview: 0, proof: 0, codeReview: 0 }, digests: {}, gates: {}, lastFailure: null, lastReply: null, blockedBy: [], assumptions: [] };
 }
 
 export function openQuestions(state: RunState) {

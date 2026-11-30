@@ -36,6 +36,8 @@ export interface Item {
   digests: Record<string, string>;
   gates: Record<string, GateResult>;
   lastFailure: string | null;
+  /** Last thing the writing agent said, kept so an empty stage can be explained instead of guessed. */
+  lastReply: string | null;
   blockedBy: string[];
   /** Choices an agent made instead of asking. Visible in the report, never a gate. */
   assumptions: string[];

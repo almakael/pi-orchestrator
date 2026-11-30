@@ -155,6 +155,7 @@ describe("pipeline program", () => {
     expect(seen).toContain("proof");
     expect(seen).toContain("merge");
     expect(w.state.merge.mergedInto).toBe("main");
+    expect(w.state.items[0]!.lastReply).toBe("proved");
     // Every item owns a checkout and a branch: no two items can share a working tree.
     expect(w.commands.some((c) => c.includes("work/r-1/t1"))).toBe(true);
     expect(w.commands.some((c) => c.includes("merge") && c.includes("pipe/r-1/t1"))).toBe(true);
