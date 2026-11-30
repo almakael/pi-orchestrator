@@ -39,7 +39,8 @@ export const DEFAULT_CONFIG: Config = {
   profile: "lean-proof",
   baseRef: "main",
   leanHost: "lean",
-  remoteRoot: "/home/almakael/pipe",
+  /** Relative to the project root: the pipeline never writes outside the repo it works on. */
+  remoteRoot: ".pi/pipe/remote",
   concurrency: 2,
   maxTicks: 200,
   deadlineHours: 12,

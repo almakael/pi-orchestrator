@@ -48,6 +48,12 @@ function branchOf(state: RunState, item: Item): string {
   return "pipe/" + state.run + "/" + slug(item.id);
 }
 
+/** The Lean host's copy of an item's worktree. Lives under the project, never in /tmp. */
+function remoteDir(cfg: Config, state: RunState, item: Item): string {
+  const root = cfg.remoteRoot.startsWith("/") ? cfg.remoteRoot : state.repo + "/" + cfg.remoteRoot;
+  return root + "/work/" + state.run + "/" + slug(item.id);
+}
+
 async function loadConfig(repo: string): Promise<Config> {
   const raw = await readText(repo + "/.pi/pipe/config.json").catch(() => "");
   const parsed = parseConfig(raw.trim() ? JSON.parse(raw) : {});
@@ -83,8 +89,9 @@ async function ensureWorktree(state: RunState, item: Item): Promise<{ ok: boolea
 async function syncRemote(state: RunState, item: Item, cfg: Config): Promise<{ ok: boolean; detail: string }> {
   if (isLocalLean(cfg)) return { ok: true, detail: "local lean" };
   const repoName = state.repo.replace(/[\\\\/]+$/, "").split(/[\\\\/]/).pop() ?? "repo";
-  const mirror = cfg.remoteRoot + "/" + repoName + ".git";
-  const rwt = cfg.remoteRoot + "/work/" + state.run + "/" + slug(item.id);
+  const root = cfg.remoteRoot.startsWith("/") ? cfg.remoteRoot : state.repo + "/" + cfg.remoteRoot;
+  const mirror = root + "/" + repoName + ".git";
+  const rwt = remoteDir(cfg, state, item);
   const pushCmd = "git -C " + q(worktree(state, item)) + " push --force " + q(cfg.leanHost + ":" + mirror) + " " + q(branchOf(state, item));
   // Every item pushes its branch to one shared mirror: two items at once can collide on a ref lock.
   let pushed = await sh(pushCmd, 180_000);
@@ -94,7 +101,7 @@ async function syncRemote(state: RunState, item: Item, cfg: Config): Promise<{ o
   }
   if (pushed.exitCode !== 0) return { ok: false, detail: "push failed: " + tail(pushed.output) };
   const sync = [
-    "mkdir -p " + q(cfg.remoteRoot + "/work"),
+    "mkdir -p " + q(root + "/work"),
     "if [ -d " + q(rwt) + " ]; then git -C " + q(rwt) + " fetch --quiet origin && git -C " + q(rwt) + " reset --hard --quiet FETCH_HEAD; "
       + "else git clone --quiet --branch " + q(branchOf(state, item)) + " " + q(mirror) + " " + q(rwt) + "; fi",
   ].join(" && ");
@@ -109,7 +116,7 @@ async function runGate(gate: ShellGate, vars: GateVars, cfg: Config, state: RunS
     if (!synced.ok) return { name: gate.name, risk: gate.risk, verdict: "red", detail: synced.detail };
   }
   // Gates read the worktree, never the caller's cwd: both modes cd first.
-  const dir = isLocalLean(cfg) ? worktree(state, item) : cfg.remoteRoot + "/work/" + state.run + "/" + slug(item.id);
+  const dir = isLocalLean(cfg) ? worktree(state, item) : remoteDir(cfg, state, item);
   const result = await sh("cd " + q(dir) + " && " + command, gate.timeoutMs);
   const verdict = gate.name === "probe_not_trivial" ? judgeProbe(result) : judgeShell(result, gate.expect ?? "pass");
   return { name: gate.name, risk: gate.risk, verdict: verdict.verdict, detail: verdict.detail };
@@ -160,7 +167,7 @@ function move(state: RunState, item: Item, event: "advance" | "fail", failure: s
  * must be visible to the text checks. Any "NO" in the log means the check is not a check.
  */
 async function selftest(state: RunState, cfg: Config): Promise<string[]> {
-  const dir = "/tmp/pipe-selftest-" + state.run;
+  const dir = state.repo + "/.pi/pipe/selftest/" + state.run;
   const log: string[] = [];
   const run = async (cmd: string) => sh("cd " + q(dir) + " && " + cmd, 900_000);
   await sh("rm -rf " + q(dir) + " && git -C " + q(state.repo) + " worktree add -q --detach " + q(dir) + " HEAD", 120_000);
@@ -528,7 +535,7 @@ async function tick(state: RunState, cfg: Config, home: string): Promise<TickOut
       gates.push({ name: "spec_unchanged", risk: "hard", verdict: digest(now) === item.digests.spec ? "green" : "red", detail: "spec digest" });
     }
     if (cfg.profile !== "ts-code") {
-      const axiomsOut = await remote(cfg, "cd " + q(cfg.remoteRoot + "/work/" + state.run) + " && lake env lean Check.lean", 300_000);
+      const axiomsOut = await remote(cfg, "cd " + q(remoteDir(cfg, state, item)) + " && lake env lean Check.lean", 300_000);
       const axioms = checkAxioms(axiomsOut.output, cfg.axioms);
       gates.push({ name: "axioms", risk: "hard", verdict: axioms.ok ? "green" : "red", detail: axioms.unexpected.length > 0 ? axioms.unexpected.join(", ") : tail(axiomsOut.output) });
     }
