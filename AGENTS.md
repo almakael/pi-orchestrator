@@ -15,6 +15,16 @@ shell command, a pure function, or a typed Jev judgment with a threshold in code
       "hostCallTimeouts": { "agents.run": 900000 } } }`
    Without this, ticks are killed mid-stage; state stays consistent, nothing is lost.
 
+## Definitions, imports, and who owns lakefile.toml
+
+The spec stage owns the objects: if a requirement introduces a function or a predicate, the spec file
+declares it, and the proof imports `Spec.<Name>` to use it. Using the spec's `sorry` stub instead of
+proving is caught by the axiom gate, so the import is safe to allow.
+
+`lakefile.toml` is never edited by an agent. After a merge the pipeline derives the `Spec` library block
+from what the tree actually imports, commits that change, and only then runs the post-merge build. Two
+items editing one line of that file was a merge conflict nobody could act on; now the line is computed.
+
 ## Running the same requirement twice
 
 A re-run over an already merged spec is normal: its files are tracked on the base branch, so git

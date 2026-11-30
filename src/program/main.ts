@@ -4,6 +4,7 @@ import { judgeProbe, judgeShell, shellGates, tail, type GateVars, type ShellGate
 import { checkAxioms, checkProbes, extractTheorems, findAxioms, findSorry } from "../shared/leanstmt.js";
 import { apply } from "../shared/transitions.js";
 import { allDone, answerQuestion, digest, layout, modified, openQuestions, overlaps, parseStatus, readyBatch, repairClaims, reportLine, retryItem, stepItem } from "../shared/state-core.js";
+import { specImports, withSpecGlobs } from "../shared/lakefile.js";
 import type { GateResult, Item, RunState, Stage, TickOutput } from "../shared/types.js";
 
 const START = Date.now();
@@ -233,6 +234,25 @@ async function changed(state: RunState, item: Item): Promise<string[]> {
 async function rewritten(state: RunState, item: Item): Promise<string[]> {
   const out = await sh("git -C " + q(worktree(state, item)) + " status --porcelain -uall", 30_000);
   return modified(out.output);
+}
+
+/**
+ * The Spec library is derived from what the tree imports, so no agent ever edits lakefile.toml: two
+ * items touching that one line is a merge conflict nobody can act on. Runs after a merge, before the
+ * post-merge build, and commits only when the file actually changed.
+ */
+async function wireSpec(state: RunState): Promise<string> {
+  const listing = await sh("cd " + q(state.repo) + " && git ls-files '*.lean'", 60_000);
+  const files = listing.output.split(String.fromCharCode(10)).map((f) => f.trim()).filter((f) => f.endsWith(".lean"));
+  const sources: string[] = [];
+  for (const file of files.slice(0, 500)) sources.push(await readText(state.repo + "/" + file).catch(() => ""));
+  const path = state.repo + "/lakefile.toml";
+  const before = await readText(path).catch(() => "");
+  const after = withSpecGlobs(before, specImports(sources));
+  if (after === before) return "";
+  await writeText(path, after);
+  await sh("git -C " + q(state.repo) + " add lakefile.toml && git -C " + q(state.repo) + " -c user.name=pi-orchestrator -c user.email=pipe@localhost commit -q -m " + q("wire: spec library from imports"), 120_000);
+  return specImports(sources).join(", ");
 }
 
 async function prompt(home: string, name: string): Promise<string> {
@@ -645,6 +665,7 @@ async function runStage(state: RunState, cfg: Config, home: string, item: Item):
       return { status: "progress", report: reportLine(state, item, "merge conflict"), questions: openQuestions(state), nextTick: item.status !== "escalated" };
     }
     state.merge.mergedInto = state.baseRef;
+    const wired = await wireSpec(state);
     const post = await stageGates(cfg.profile, "postMerge", vars, cfg, state, item);
     record(item, post);
     const red = hardRed(post);
@@ -655,7 +676,7 @@ async function runStage(state: RunState, cfg: Config, home: string, item: Item):
     }
     state.merge.postMerge = "green";
     move(state, item, "advance");
-    return { status: "progress", report: reportLine(state, item, "merged into " + state.baseRef), questions: [], nextTick: true };
+    return { status: "progress", report: reportLine(state, item, "merged into " + state.baseRef + (wired ? " · wired " + wired : "")), questions: [], nextTick: true };
   }
 
   if (stage === "postMerge") {

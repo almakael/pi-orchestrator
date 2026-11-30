@@ -10,6 +10,7 @@ const ORDER = [
   "src/shared/leanstmt.ts",
   "src/shared/gates.ts",
   "src/shared/config.ts",
+  "src/shared/lakefile.ts",
   "src/program/main.ts",
 ];
 

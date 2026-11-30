@@ -104,6 +104,7 @@ function shell(w: World, command: string): { exitCode: number; output: string } 
   }
   if (is("sleep ")) return { exitCode: 0, output: "" };
   if (is("checkout") && is("--")) return w.tamper ? { exitCode: 1, output: "error: pathspec did not match" } : { exitCode: 0, output: "" };
+  if (is("ls-files")) return { exitCode: 0, output: "" };
   if (is("status --porcelain")) {
     const id = /work\/r-1\/([^/'"]+)/.exec(command)?.[1] ?? "t1";
     const files = ["Spec/" + id + ".lean", "Spec/" + id + ".Probe.lean", "Spec/" + id + ".Anchors.lean", "Proo/" + id + ".lean"];
