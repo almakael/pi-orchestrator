@@ -26,6 +26,8 @@ interface World {
   concurrency: number;
   /** Files of the item already exist on the base branch, so git reports them modified, not new. */
   trackedSpecs: boolean;
+  /** The spec agent also writes a helper module that it never declared. */
+  extraSpecFile: boolean;
 }
 
 const STATE_PATH = "/repo/.pi/pipe/runs/r-1/state.json";
@@ -77,6 +79,7 @@ function world(over: Partial<World> = {}): World {
     planItems: ["t1"],
     concurrency: 1,
     trackedSpecs: false,
+    extraSpecFile: false,
     ...over,
   };
 }
@@ -110,7 +113,8 @@ function shell(w: World, command: string): { exitCode: number; output: string } 
     const files = ["Spec/" + id + ".lean", "Spec/" + id + ".Probe.lean", "Spec/" + id + ".Anchors.lean", "Proo/" + id + ".lean", "Check-" + id + ".lean"];
     // A re-run over an already merged spec: the files are tracked and only two of them changed.
     if (w.trackedSpecs) return { exitCode: 0, output: " M Spec/" + id + ".lean\n M Spec/" + id + ".Anchors.lean\n" };
-    return { exitCode: 0, output: files.map((f) => "?? " + f).join("\n") + "\n" };
+    const extra = w.extraSpecFile ? ["Spec/" + id + ".Helper.lean"] : [];
+    return { exitCode: 0, output: [...files, ...extra].map((f) => "?? " + f).join("\n") + "\n" };
   }
   if (is("Probe.lean")) return w.trivialProbe ? { exitCode: 0, output: "" } : { exitCode: 1, output: "error: unsolved goals" };
   if (is("Check-")) return { exitCode: 0, output: "'add_zero' depends on axioms: [propext, Classical.choice]" };
@@ -298,6 +302,19 @@ describe("pipeline program", () => {
     expect(item.gates["probe_declared"]!.verdict).toBe("green");
     expect(item.gates["adds_only"]!.verdict).toBe("green");
     expect(item.digests["probeFile"]).toBe("Spec/t1.Probe.lean");
+  });
+
+  it("survives a spec helper file the agent never declared", async () => {
+    const code = await bundle();
+    const w = world({ extraSpecFile: true });
+    w.files.set("/repo/.pi/pipe/work/r-1/t1/Spec/t1.Helper.lean", "def helperValue : Nat := 2\n");
+    let out = await run(code, w, "start");
+    w.state = JSON.parse(w.files.get(STATE_PATH)!) as RunState;
+    for (let i = 0; i < 8 && out.nextTick; i++) out = await tick(code, w);
+    w.state = JSON.parse(w.files.get(STATE_PATH)!) as RunState;
+    const gates = w.state.items[0]!.gates;
+    expect(gates["spec_unchanged"]?.verdict ?? "green").toBe("green");
+    expect(["proof", "antiTamper", "codeReview", "merge", "postMerge", "done"]).toContain(w.state.items[0]!.status);
   });
 
   it("retries an escalated item with a fresh budget and a hint", async () => {
