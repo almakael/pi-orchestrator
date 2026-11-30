@@ -21,7 +21,8 @@ The spec stage owns the objects: if a requirement introduces a function or a pre
 declares it, and the proof imports `Spec.<Name>` to use it. Using the spec's `sorry` stub instead of
 proving is caught by the axiom gate, so the import is safe to allow.
 
-`lakefile.toml` is never edited by an agent. After a merge the pipeline derives the `Spec` library block
+Each item writes its own check file (`Check<Item>.lean`): one shared root `Check.lean` was a file two items
+could not both own, and the disjointness gate caught it. `lakefile.toml` is never edited by an agent. After a merge the pipeline derives the `Spec` library block
 from what the tree actually imports, commits that change, and only then runs the post-merge build. Two
 items editing one line of that file was a merge conflict nobody could act on; now the line is computed.
 

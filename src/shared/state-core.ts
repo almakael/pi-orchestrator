@@ -180,7 +180,8 @@ export function layout(files: string[]): SpecLayout {
     if (f.endsWith(".Probe.lean")) probe = f;
     else if (f.endsWith("Anchors.lean")) anchors = f;
     else if (isSpec(f)) spec.push(f);
-    else if (f === "Check.lean") continue;
+    // Check files print axioms; the pipeline addresses them by name and they are not proof modules.
+    else if (/(^|\/)Check[^/]*\.lean$/.test(f)) continue;
     else proof.push(f);
   }
   return { spec: spec.sort(), probe, anchors, proof: proof.sort() };

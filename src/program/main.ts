@@ -601,9 +601,15 @@ async function runStage(state: RunState, cfg: Config, home: string, item: Item):
       gates.push({ name: "spec_unchanged", risk: "hard", verdict: digest(now) === item.digests.spec ? "green" : "red", detail: "spec digest" });
     }
     if (cfg.profile !== "ts-code") {
-      const axiomsOut = await remote(cfg, "cd " + q(remoteDir(cfg, state, item)) + " && lake env lean Check.lean", 300_000);
-      const axioms = checkAxioms(axiomsOut.output, cfg.axioms);
-      gates.push({ name: "axioms", risk: "hard", verdict: axioms.ok ? "green" : "red", detail: axioms.unexpected.length > 0 ? axioms.unexpected.join(", ") : tail(axiomsOut.output) });
+      // One check file per item: a shared root Check.lean is a file two items cannot both own.
+      const checkFile = item.files.find((f) => /(^|\/)Check[^/]*\.lean$/.test(f));
+      if (!checkFile) {
+        gates.push({ name: "axioms", risk: "hard", verdict: "red", detail: "no check file was written" });
+      } else {
+        const axiomsOut = await remote(cfg, "cd " + q(remoteDir(cfg, state, item)) + " && " + cfg.commands.checkFile + " " + q(checkFile), 300_000);
+        const axioms = checkAxioms(axiomsOut.output, cfg.axioms);
+        gates.push({ name: "axioms", risk: "hard", verdict: axioms.ok ? "green" : "red", detail: axioms.unexpected.length > 0 ? axioms.unexpected.join(", ") : tail(axiomsOut.output) });
+      }
     }
     record(item, gates);
     const red = hardRed(gates);

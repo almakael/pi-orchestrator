@@ -60,7 +60,7 @@ function world(over: Partial<World> = {}): World {
           [base + "/Spec/" + id + ".lean", "theorem add_zero_" + id + " : (0 : Nat) + 2 = 2 := by sorry\n"],
           [base + "/Spec/" + id + ".Probe.lean", "theorem add_zero_" + id + " : (0 : Nat) + 2 = 2 := by simp\n"],
           [base + "/Spec/" + id + ".Anchors.lean", "#guard (0 + 2) = 2\n"],
-          [base + "/Check.lean", "#print axioms add_zero_" + id + "\n"],
+          [base + "/Check-" + id + ".lean", "#print axioms add_zero_" + id + "\n"],
         ];
       }),
     ]),
@@ -107,13 +107,13 @@ function shell(w: World, command: string): { exitCode: number; output: string } 
   if (is("ls-files")) return { exitCode: 0, output: "" };
   if (is("status --porcelain")) {
     const id = /work\/r-1\/([^/'"]+)/.exec(command)?.[1] ?? "t1";
-    const files = ["Spec/" + id + ".lean", "Spec/" + id + ".Probe.lean", "Spec/" + id + ".Anchors.lean", "Proo/" + id + ".lean"];
+    const files = ["Spec/" + id + ".lean", "Spec/" + id + ".Probe.lean", "Spec/" + id + ".Anchors.lean", "Proo/" + id + ".lean", "Check-" + id + ".lean"];
     // A re-run over an already merged spec: the files are tracked and only two of them changed.
     if (w.trackedSpecs) return { exitCode: 0, output: " M Spec/" + id + ".lean\n M Spec/" + id + ".Anchors.lean\n" };
     return { exitCode: 0, output: files.map((f) => "?? " + f).join("\n") + "\n" };
   }
   if (is("Probe.lean")) return w.trivialProbe ? { exitCode: 0, output: "" } : { exitCode: 1, output: "error: unsolved goals" };
-  if (is("Check.lean")) return { exitCode: 0, output: "'add_zero' depends on axioms: [propext, Classical.choice]" };
+  if (is("Check-")) return { exitCode: 0, output: "'add_zero' depends on axioms: [propext, Classical.choice]" };
   if (is("lake build")) return { exitCode: 0, output: "Built Demo" };
   if (is("lean-fmt")) return { exitCode: 0, output: "" };
   if (is("lake env lean")) return { exitCode: 0, output: "" };
