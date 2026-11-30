@@ -15,6 +15,13 @@ shell command, a pure function, or a typed Jev judgment with a threshold in code
       "hostCallTimeouts": { "agents.run": 900000 } } }`
    Without this, ticks are killed mid-stage; state stays consistent, nothing is lost.
 
+## Running the same requirement twice
+
+A re-run over an already merged spec is normal: its files are tracked on the base branch, so git
+reports them modified instead of new. The spec stage therefore keeps the declared probe and anchors
+in `item.files` even when their content did not change, and `adds_only` forgives in-place edits of
+the item's own spec artifacts. Everything else is still additions-only.
+
 ## Escalation, and getting out of it
 
 An item that fails the same way twice stops with `escalated` and remembers `failedAt`, the stage that
