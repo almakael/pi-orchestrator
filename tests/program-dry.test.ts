@@ -20,6 +20,8 @@ interface World {
   mergeConflict: string | null;
   /** Pushes to the shared mirror that fail with a ref lock, as a second item would cause. */
   pushLocked: number;
+  planItems: string[];
+  concurrency: number;
 }
 
 const STATE_PATH = "/repo/.pi/pipe/runs/r-1/state.json";
@@ -42,16 +44,21 @@ function world(over: Partial<World> = {}): World {
   };
   return {
     files: new Map([
-      ["/repo/.pi/pipe/config.json", JSON.stringify({ concurrency: 1, tickBudgetMs: 600000, agentTimeoutMs: 300000 })],
+      ["/repo/.pi/pipe/config.json", JSON.stringify({ concurrency: over.concurrency ?? 1, tickBudgetMs: 600000, agentTimeoutMs: 300000 })],
       [STATE_PATH, JSON.stringify(state)],
       ...readdirSync(new URL("../prompts/", import.meta.url)).map((name): [string, string] => [
         "/pkg/prompts/" + name,
         readFileSync(new URL("../prompts/" + name, import.meta.url), "utf8"),
       ]),
-      ["/repo/.pi/pipe/work/r-1/t1/Spec/Item.lean", "theorem add_zero' : (0 : Nat) + 2 = 2 := by sorry\n"],
-      ["/repo/.pi/pipe/work/r-1/t1/Spec/Item.Probe.lean", "theorem add_zero' : (0 : Nat) + 2 = 2 := by simp\n"],
-      ["/repo/.pi/pipe/work/r-1/t1/Spec/Anchors.lean", "#guard (0 + 2) = 2\n"],
-      ["/repo/.pi/pipe/work/r-1/t1/Check.lean", "#print axioms add_zero'\n"],
+      ...["t1", "t2"].flatMap((id): Array<[string, string]> => {
+        const base = "/repo/.pi/pipe/work/r-1/" + id;
+        return [
+          [base + "/Spec/" + id + ".lean", "theorem add_zero_" + id + " : (0 : Nat) + 2 = 2 := by sorry\n"],
+          [base + "/Spec/" + id + ".Probe.lean", "theorem add_zero_" + id + " : (0 : Nat) + 2 = 2 := by simp\n"],
+          [base + "/Spec/" + id + ".Anchors.lean", "#guard (0 + 2) = 2\n"],
+          [base + "/Check.lean", "#print axioms add_zero_" + id + "\n"],
+        ];
+      }),
     ]),
     commands: [],
     state,
@@ -62,6 +69,8 @@ function world(over: Partial<World> = {}): World {
     mergeLocked: 0,
     mergeConflict: null,
     pushLocked: 0,
+    planItems: ["t1"],
+    concurrency: 1,
     ...over,
   };
 }
@@ -90,7 +99,8 @@ function shell(w: World, command: string): { exitCode: number; output: string } 
   if (is("sleep ")) return { exitCode: 0, output: "" };
   if (is("checkout") && is("--")) return w.tamper ? { exitCode: 1, output: "error: pathspec did not match" } : { exitCode: 0, output: "" };
   if (is("status --porcelain")) {
-    const files = ["Spec/Item.lean", "Spec/Item.Probe.lean", "Spec/Anchors.lean", "Proo/Item.lean"];
+    const id = /work\/r-1\/([^/'"]+)/.exec(command)?.[1] ?? "t1";
+    const files = ["Spec/" + id + ".lean", "Spec/" + id + ".Probe.lean", "Spec/" + id + ".Anchors.lean", "Proo/" + id + ".lean"];
     return { exitCode: 0, output: files.map((f) => "?? " + f).join("\n") + "\n" };
   }
   if (is("Probe.lean")) return w.trivialProbe ? { exitCode: 0, output: "" } : { exitCode: 1, output: "error: unsolved goals" };
@@ -118,8 +128,11 @@ async function run(code: string, w: World, action = "start", answer?: { id: stri
   };
   const agents = {
     run: async (req: { name?: string }) => {
-      if (req.name === "plan") return { id: "a1", status: "completed", value: { items: [{ id: "t1", title: "add two", files: ["Spec/Item.lean"] }] } };
-      if (req.name?.startsWith("spec-")) return { id: "a2", status: "completed", value: { specFiles: ["Spec/Item.lean"], probeFile: "Spec/Item.Probe.lean", anchorsFile: "Spec/Anchors.lean" } };
+      if (req.name === "plan") return { id: "a1", status: "completed", value: { items: w.planItems.map((id) => ({ id, title: "add two " + id, files: ["Spec/" + id + ".lean"] })) } };
+      if (req.name?.startsWith("spec-")) {
+        const id = req.name.slice("spec-".length);
+        return { id: "a2", status: "completed", value: { specFiles: ["Spec/" + id + ".lean"], probeFile: "Spec/" + id + ".Probe.lean", anchorsFile: "Spec/" + id + ".Anchors.lean" } };
+      }
       if (req.name?.startsWith("review-spec-")) return { id: "a4", status: "completed", value: { verdict: "accept", note: "faithful" } };
       if (req.name?.startsWith("review-code-")) return { id: "a5", status: "completed", value: { outOfScope: false, weakened: false } };
       return { id: "a3", status: "completed", text: "proved" };
@@ -221,6 +234,31 @@ describe("pipeline program", () => {
     }
     expect(w.state.items[0]!.status).toBe("done");
     expect(w.commands.filter((c) => c.includes("push --force")).length).toBeGreaterThanOrEqual(3);
+  });
+
+  it("advances independent items inside one tick", async () => {
+    const code = await bundle();
+    const w = world({ planItems: ["t1", "t2"], concurrency: 2 });
+    await run(code, w, "start");
+    w.state = JSON.parse(w.files.get(STATE_PATH)!) as RunState;
+    expect(w.state.items.map((i) => i.id)).toEqual(["t1", "t2"]);
+
+    const out = await run(code, w, "tick");
+    w.state = JSON.parse(w.files.get(STATE_PATH)!) as RunState;
+    // Both items moved in one tick, and the report lists them in plan order.
+    // Both items moved in one tick, and the report lists them in plan order.
+    expect(w.state.items.map((i) => i.status)).toEqual(["specReview", "specReview"]);
+    expect(out.report.indexOf("t1")).toBeLessThan(out.report.indexOf("t2"));
+  });
+
+  it("stays sequential when concurrency is one", async () => {
+    const code = await bundle();
+    const w = world({ planItems: ["t1", "t2"], concurrency: 1 });
+    await run(code, w, "start");
+    w.state = JSON.parse(w.files.get(STATE_PATH)!) as RunState;
+    await run(code, w, "tick");
+    w.state = JSON.parse(w.files.get(STATE_PATH)!) as RunState;
+    expect(w.state.items.map((i) => i.status)).toEqual(["specReview", "spec"]);
   });
 
   it("rejects a trivia statement and eventually escalates", async () => {

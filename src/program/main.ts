@@ -403,8 +403,8 @@ async function plan(state: RunState, cfg: Config, home: string): Promise<TickOut
 
 async function tick(state: RunState, cfg: Config, home: string): Promise<TickOutput> {
   if (state.items.length === 0) return plan(state, cfg, home);
-  const item = nextReadyItem(state);
-  if (!item) {
+  const batch = readyBatch(state, cfg.concurrency);
+  if (batch.length === 0) {
     if (allDone(state)) {
       state.status = "done";
       return { status: "done", report: reportLine(state, null, "all items done"), questions: [], nextTick: false };
@@ -412,15 +412,58 @@ async function tick(state: RunState, cfg: Config, home: string): Promise<TickOut
     return { status: "waiting_human", report: reportLine(state, null, "every item is parked or escalated"), questions: openQuestions(state), nextTick: false };
   }
   if (Date.now() - START > cfg.tickBudgetMs - SLACK_MS) {
-    return { status: "progress", report: reportLine(state, item, "tick budget spent, continuing next tick"), questions: [], nextTick: true };
+    return { status: "progress", report: reportLine(state, batch[0]!, "tick budget spent, continuing next tick"), questions: [], nextTick: true };
   }
 
-  const ready = await ensureWorktree(state, item);
-  if (!ready.ok) {
-    await question(state, item, "worktree could not be created: " + ready.detail, "retry");
-    return { status: "waiting_human", report: reportLine(state, item, "worktree failed"), questions: openQuestions(state), nextTick: false };
+  // git worktree add writes one shared admin directory, so the checkouts are created one at a time.
+  for (const it of batch) {
+    const ready = await ensureWorktree(state, it);
+    if (!ready.ok) {
+      await question(state, it, "worktree could not be created: " + ready.detail, "retry");
+      return { status: "waiting_human", report: reportLine(state, it, "worktree failed"), questions: openQuestions(state), nextTick: false };
+    }
   }
+  if (batch.length === 1) return runStage(state, cfg, home, batch[0]!);
 
+  // Each item works on its own clone, so no await can interleave two mutations of the same state.
+  const results = await Promise.all(
+    batch.map(async (it) => {
+      const clone = cloneState(state);
+      const out = await runStage(clone, cfg, home, clone.items.find((x) => x.id === it.id)!);
+      return { item: clone.items.find((x) => x.id === it.id)!, questions: clone.questions, out };
+    }),
+  );
+  // Patches land in plan order, not in completion order: the same plan always produces the same run.
+  for (const r of results) {
+    Object.assign(state.items.find((x) => x.id === r.item.id)!, r.item);
+    for (const q of r.questions) if (!state.questions.some((x) => x.id === q.id)) state.questions.push(q);
+  }
+  return {
+    status: results.some((r) => r.out.status === "failed") ? "failed" : "progress",
+    report: results.map((r) => r.out.report).join(" · "),
+    questions: openQuestions(state),
+    nextTick: results.some((r) => r.out.nextTick),
+  };
+}
+
+function cloneState(state: RunState): RunState {
+  return JSON.parse(JSON.stringify(state)) as RunState;
+}
+
+/**
+ * Items that may advance in one tick: plan order, parked items never, merge always alone. The order is
+ * the order of state.items, so the same plan always produces the same sequence of patches.
+ */
+function readyBatch(state: RunState, limit: number): Item[] {
+  const parked = new Set(openQuestions(state).map((q) => q.item).filter((x): x is string => typeof x === "string"));
+  const ready = state.items.filter((i) => !["done", "escalated", "blocked", "cancelled"].includes(i.status) && !parked.has(i.id));
+  const exclusive = ready.find((i) => i.status === "merge" || i.status === "postMerge");
+  if (exclusive) return [exclusive];
+  return ready.slice(0, Math.max(1, Math.min(limit, 4)));
+}
+
+/** One stage for one item. Mutates only the state and the item it is given, which is what makes batching safe. */
+async function runStage(state: RunState, cfg: Config, home: string, item: Item): Promise<TickOutput> {
   const vars = gateVars(state, item, cfg);
   const stage = item.status as Stage;
 
