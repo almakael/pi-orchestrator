@@ -1,4 +1,4 @@
-import Pipe.Enums
+import Pipe.Model
 
 /-! File ownership across items: which paths overlap, which are claimed twice, and how the plan
 repairs a shared claim by keeping the first owner. Mirrors overlaps/sharedClaims/repairClaims in
