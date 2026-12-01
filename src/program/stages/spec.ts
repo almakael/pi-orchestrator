@@ -1,7 +1,7 @@
 // One stage of one item. Every function here is pure dispatch: state in, state out, no scheduler.
 import type { Config } from "../../shared/config.js";
 import type { GateResult, Item, RunState, TickOutput } from "../../shared/types.js";
-import { allDone, answerQuestion, assumed, absorbQuestions, branchOf, checkAxioms, checkProbes, changeVerdict, changed, commit, digest, event, extractTheorems, findAxioms, findSorry, gateVars, hardRed, isLocalLean, layout, loadConfig, loadState, modified, move, openQuestions, overlaps, parseStatus, prompt, promptBody, q, readText, readyBatch, record, remote, remoteDir, repairClaims, reportLine, retryItem, rewritten, runGate, saveState, scanProof, selftest, sh, slug, specVerdict, stageGates, START, SLACK_MS, stepItem, tail, theoremNames, wireSpec, worktree, writeText } from "../runtime.js";
+import { allDone, answerQuestion, assumed, relativePath, absorbQuestions, branchOf, checkAxioms, checkProbes, changeVerdict, changed, commit, digest, event, extractTheorems, findAxioms, findSorry, gateVars, hardRed, isLocalLean, layout, loadConfig, loadState, modified, move, openQuestions, overlaps, parseStatus, prompt, promptBody, q, readText, readyBatch, record, remote, remoteDir, repairClaims, reportLine, retryItem, rewritten, runGate, saveState, scanProof, selftest, sh, slug, specVerdict, stageGates, START, SLACK_MS, stepItem, tail, theoremNames, wireSpec, worktree, writeText } from "../runtime.js";
 
 /** spec stage. */
 export async function stageSpec(state: RunState, cfg: Config, home: string, item: Item): Promise<TickOutput> {
@@ -37,15 +37,24 @@ export async function stageSpec(state: RunState, cfg: Config, home: string, item
   }
   // The declared probe and anchors belong to the item too: an unchanged file is invisible to
   // git status, and without this a re-run over an already merged spec loses its probe.
-  item.files = [...new Set([...(await changed(state, item)), ...value.specFiles, value.probeFile, value.anchorsFile])]
+  // The model answers with paths; an absolute one is outside the worktree and would make every
+  // later read empty and the generated globs invalid, so it is named and refused here.
+  const worktreeDir = worktree(state, item);
+  const named = [...value.specFiles, value.probeFile, value.anchorsFile];
+  const resolved = named.map((f) => relativePath(worktreeDir, f));
+  const escaped = named.filter((_f, i) => resolved[i] === null);
+  const specFiles = resolved.slice(0, value.specFiles.length).filter((f): f is string => f !== null);
+  const probeFile = resolved[value.specFiles.length] ?? "";
+  const anchorsFile = resolved[value.specFiles.length + 1] ?? "";
+  item.files = [...new Set([...(await changed(state, item)), ...specFiles, probeFile, anchorsFile])]
     .filter(Boolean)
     .sort();
   const specLayout = layout(item.files);
   item.digests.anchorsPath = specLayout.anchors ?? "";
   item.digests.probeFile = specLayout.probe ?? "";
-  const declared = value.specFiles.every((f) => item.files.includes(f));
+  const declared = escaped.length === 0 && specFiles.every((f) => item.files.includes(f));
   // Rewriting the item's own spec artifacts is normal on a re-run; rewriting anything else is not.
-  const own = new Set([...value.specFiles, value.probeFile, value.anchorsFile]);
+  const own = new Set([...specFiles, probeFile, anchorsFile]);
   // lakefile.toml is pipeline-owned: the Spec library is derived, not written by an agent.
   const inPlace = (await rewritten(state, item)).filter((f) => !own.has(f) && f !== "lakefile.toml");
   // The spec stage owns exactly the files it declared. A Check file here is the prover's job, and
@@ -61,15 +70,15 @@ export async function stageSpec(state: RunState, cfg: Config, home: string, item
   // Wire the Spec library in this worktree first: the probe and the proof import these modules,
   // and `lake build <module>` only knows targets a library declares.
   await wireSpec(worktree(state, item), specLayout.spec.map((f) => f.replace(/\.lean$/, "").replace(/\//g, ".")));
-  const specSource = (await Promise.all(value.specFiles.map((f) => readText(worktree(state, item) + "/" + f).catch(() => "")))).join("\n");
-  const probeSource = await readText(worktree(state, item) + "/" + value.probeFile).catch(() => "");
+  const specSource = (await Promise.all(specFiles.map((f) => readText(worktreeDir + "/" + f).catch(() => "")))).join("\n");
+  const probeSource = await readText(worktreeDir + "/" + probeFile).catch(() => "");
   const theorems = extractTheorems(specSource);
   const pure: GateResult[] = [
     { name: "statements_present", risk: "hard", verdict: theorems.length > 0 ? "green" : "red", detail: theorems.length + " statement(s)" },
     { name: "probe_matches", risk: "hard", verdict: checkProbes(specSource, probeSource).ok ? "green" : "red", detail: checkProbes(specSource, probeSource).problems.join("; ") },
     { name: "no_new_axiom", risk: "hard", verdict: findAxioms(specSource).length === 0 ? "green" : "red", detail: findAxioms(specSource).join("; ") },
     { name: "probe_declared", risk: "hard", verdict: specLayout.probe !== null ? "green" : "red", detail: specLayout.probe ?? "no Spec/<Name>.Probe.lean" },
-    { name: "files_declared", risk: "hard", verdict: declared ? "green" : "red", detail: declared ? "" : "agent named files it did not write" },
+    { name: "files_declared", risk: "hard", verdict: declared ? "green" : "red", detail: escaped.length > 0 ? "outside the worktree: " + escaped.join(", ") : declared ? "" : "agent named files it did not write" },
     { name: "files_disjoint", risk: "hard", verdict: outside.length === 0 ? "green" : "red", detail: outside.join(", ") },
     // Soft: the files were reverted above, so this is a note about the agent, not a blocker.
     { name: "files_owned", risk: "soft", verdict: strays.length === 0 ? "green" : "red", detail: strays.join(", ") },

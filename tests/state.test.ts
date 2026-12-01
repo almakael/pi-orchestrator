@@ -1,11 +1,21 @@
 import { createRun, digestOf, loadState, saveState } from "../src/node/state-io.js";
-import { layout, makeItem, modified, nextReadyItem, overlaps, parseStatus, repairClaims, sharedClaims, stepItem } from "../src/shared/state-core.js";
+import { layout, makeItem, modified, nextReadyItem, overlaps, parseStatus, relativePath, repairClaims, sharedClaims, stepItem } from "../src/shared/state-core.js";
 import { mkdtemp, mkdir, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 
 const dir = () => mkdtemp(path.join(tmpdir(), "pipe-"));
+
+describe("relativePath", () => {
+  it("keeps a relative path, unfolds an absolute one, refuses the outside", () => {
+    expect(relativePath("/w/t1", "Spec/A.lean")).toBe("Spec/A.lean");
+    expect(relativePath("/w/t1", "./Spec/A.lean")).toBe("Spec/A.lean");
+    expect(relativePath("/w/t1", "/w/t1/Spec/A.lean")).toBe("Spec/A.lean");
+    expect(relativePath("/w/t1", "/elsewhere/Spec/A.lean")).toBe(null);
+    expect(relativePath("/w/t1", "C:\\repos\\Spec\\A.lean")).toBe(null);
+  });
+});
 
 describe("modified", () => {
   it("separates edits of tracked files from added ones", () => {

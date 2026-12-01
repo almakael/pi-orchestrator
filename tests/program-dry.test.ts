@@ -36,6 +36,8 @@ interface World {
   auditAxioms: string;
   /** Every report the program produced, in order. */
   reports: string[];
+  /** The spec agent answers with absolute paths instead of repo-relative ones. */
+  absoluteSpecPaths: boolean;
 }
 
 const STATE_PATH = "/repo/.pi/pipe/runs/r-1/state.json";
@@ -109,6 +111,7 @@ function world(over: Partial<World> = {}): World {
     wrongTheorem: false,
     auditAxioms: "propext, Classical.choice, Quot.sound",
     reports: [],
+    absoluteSpecPaths: false,
     ...over,
   };
 }
@@ -187,7 +190,8 @@ async function run(code: string, w: World, action = "start", answer?: { id: stri
       if (req.name === "plan") return { id: "a1", status: "completed", value: { items: w.planItems.map((id) => ({ id, title: "add two " + id, files: ["Spec/" + id + ".lean"] })) } };
       if (req.name?.startsWith("spec-")) {
         const id = req.name.slice("spec-".length);
-        return { id: "a2", status: "completed", value: { specFiles: ["Spec/" + id + ".lean"], probeFile: "Spec/" + id + ".Probe.lean", anchorsFile: "Spec/" + id + ".Anchors.lean" } };
+        const at = (f: string) => (w.absoluteSpecPaths ? "/repo/.pi/pipe/work/r-1/" + id + "/" + f : f);
+        return { id: "a2", status: "completed", value: { specFiles: [at("Spec/" + id + ".lean")], probeFile: at("Spec/" + id + ".Probe.lean"), anchorsFile: at("Spec/" + id + ".Anchors.lean") } };
       }
       if (req.name?.startsWith("review-spec-")) return { id: "a4", status: "completed", value: { verdict: "accept", note: "faithful" } };
       if (req.name?.startsWith("review-code-")) return { id: "a5", status: "completed", value: { outOfScope: false, weakened: false } };
@@ -346,6 +350,14 @@ describe("pipeline program", () => {
     await settle(code, w);
     expect(w.state.items[0]!.lastFailure).toContain("axioms");
     expect(w.state.merge.mergedInto).toBe(null);
+  });
+
+  it("reads the absolute paths a spec agent answers with", async () => {
+    const code = await bundle();
+    const w = world({ absoluteSpecPaths: true });
+    await settle(code, w);
+    expect(w.state.items[0]!.gates["files_declared"]!.verdict).toBe("green");
+    expect(w.state.items[0]!.status).toBe("done");
   });
 
   it("survives a spec helper file the agent never declared", async () => {

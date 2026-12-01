@@ -2,7 +2,7 @@
 import { parseConfig, type Config } from "../shared/config.js";
 import { judgeProbe, judgeShell, shellGates, tail, type GateVars, type ShellGate } from "../shared/gates.js";
 // Stages import one facade: whatever the runtime does not own itself, it re-exports.
-export { allDone, answerQuestion, digest, layout, modified, nextPlan, openQuestions, overlaps, parseStatus, readyBatch, repairClaims, reportLine, retryItem, stepItem } from "../shared/state-core.js";
+export { allDone, answerQuestion, digest, layout, modified, nextPlan, openQuestions, overlaps, parseStatus, readyBatch, relativePath, repairClaims, reportLine, retryItem, stepItem } from "../shared/state-core.js";
 export { checkAxioms, checkProbes, extractTheorems, findAxioms, findSorry, theoremNames } from "../shared/leanstmt.js";
 export { tail } from "../shared/gates.js";
 export { scanProof } from "../shared/tamper.js";

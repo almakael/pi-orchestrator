@@ -229,6 +229,18 @@ export function readyBatch<T extends { id: string; status: string }>(items: T[],
 }
 
 /** What the pipeline will do next, in the human's words. Deterministic: no model, no guessing. */
+/**
+ * Repo-relative path, or null when the agent named something outside the worktree. A model that
+ * answers with an absolute path would otherwise make every later read empty and the globs invalid.
+ */
+export function relativePath(worktree: string, file: string): string | null {
+  const clean = file.trim().replace(/^\.\//, "");
+  const root = worktree.endsWith("/") ? worktree : worktree + "/";
+  if (clean.startsWith(root)) return clean.slice(root.length);
+  if (clean.startsWith("/") || /^[A-Za-z]:[\\/]/.test(clean)) return null;
+  return clean;
+}
+
 export function nextPlan(state: RunState): string {
   const action: Record<string, string> = {
     spec: "write the spec",
