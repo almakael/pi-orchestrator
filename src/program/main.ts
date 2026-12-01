@@ -164,7 +164,11 @@ export async function main(): Promise<TickOutput> {
     const id = input.retry?.item ?? state.items.find((i) => i.failedAt)?.id ?? "";
     const res = retryItem(state, id, input.retry?.hint ?? "");
     // A refusal is not a run failure: the run keeps the state it had, and the human reads why.
-    if (!res.ok) return { status: "progress", report: "retry: " + res.error, questions: openQuestions(state), nextTick: false };
+    // A run with live items keeps ticking, otherwise a wrong retry id parks the whole run.
+    if (!res.ok) {
+      const live = state.items.some((i) => i.status !== "done" && i.status !== "escalated");
+      return { status: "progress", report: "retry: " + res.error, questions: openQuestions(state), nextTick: live };
+    }
   }
   if (input.action === "selftest") {
     const log = await selftest(state, cfg);

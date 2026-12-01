@@ -379,6 +379,16 @@ describe("pipeline program", () => {
     expect(w.tasks.some((task) => task.includes("use a real theorem"))).toBe(true);
   });
 
+  it("keeps ticking when a retry names the wrong item", async () => {
+    const code = await bundle();
+    const w = world();
+    await run(code, w, "start");
+    // The item is alive at its spec stage, so the retry is refused: the run must still keep going.
+    const out = await run(code, w, "retry", undefined, { item: "t1", hint: "" });
+    expect(out.report).toContain("did not run out of attempts");
+    expect(out.nextTick).toBe(true);
+  });
+
   it("catches a prover that edited the spec", async () => {
     const code = await bundle();
     const w = world({ tamper: true });
