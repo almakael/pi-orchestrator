@@ -27,6 +27,22 @@ ten minutes and `tickBudgetMs` the largest value the config accepts.
 The spec stage builds its own modules (`spec_build`) before the probe runs: a probe that imports the
 spec module cannot work if that module is not a build target.
 
+## Proofs that do not lean on their own author
+
+The kernel rejects a false proof; it accepts one that assumes what it must prove. Three gates close
+that gap, none of them reading the model's word:
+
+- `no_tamper` scans every file the prover wrote for `axiom`, `sorry`, `admit`, `native_decide`
+  (unless `allowNativeDecide`), metaprogramming (`elab`, `run_cmd`, `unsafe`, `macro`, `#eval`,
+  `implemented_by`) and `set_option` other than `maxHeartbeats`.
+- `statements_proven` requires every theorem the spec declared to appear by name in the prover's files.
+- `axioms` writes its own `PipeAudit<Item>.lean` — imports of the prover's modules and `#print axioms`
+  for every theorem it declared — and compares the answer with `config.axioms`. The agent's own
+  `Check*.lean` is documentation, not evidence.
+
+`files_owned` reverts whatever the spec stage wrote outside its declared three files: a Check file
+belongs to the prover, and one left behind wedges every retry.
+
 ## Definitions, imports, and who owns lakefile.toml
 
 The spec stage owns the objects: if a requirement introduces a function or a predicate, the spec file
