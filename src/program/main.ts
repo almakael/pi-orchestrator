@@ -557,7 +557,8 @@ async function runStage(state: RunState, cfg: Config, home: string, item: Item):
       { name: "probe_declared", risk: "hard", verdict: specLayout.probe !== null ? "green" : "red", detail: specLayout.probe ?? "no Spec/<Name>.Probe.lean" },
       { name: "files_declared", risk: "hard", verdict: declared ? "green" : "red", detail: declared ? "" : "agent named files it did not write" },
       { name: "files_disjoint", risk: "hard", verdict: outside.length === 0 ? "green" : "red", detail: outside.join(", ") },
-      { name: "files_owned", risk: "hard", verdict: strays.length === 0 ? "green" : "red", detail: strays.join(", ") },
+      // Soft: the files were reverted above, so this is a note about the agent, not a blocker.
+      { name: "files_owned", risk: "soft", verdict: strays.length === 0 ? "green" : "red", detail: strays.join(", ") },
       { name: "adds_only", risk: "hard", verdict: inPlace.length === 0 ? "green" : "red", detail: inPlace.join(", ") },
     ];
     const shell = await stageGates(cfg.profile, "spec", gateVars(state, item, cfg), cfg, state, item);
