@@ -8,6 +8,7 @@ const ORDER = [
   "src/shared/transitions.ts",
   "src/shared/state-core.ts",
   "src/shared/leanstmt.ts",
+  "src/shared/tamper.ts",
   "src/shared/gates.ts",
   "src/shared/config.ts",
   "src/shared/lakefile.ts",

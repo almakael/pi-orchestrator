@@ -16,6 +16,20 @@ export function extractTheorems(source: string): Theorem[] {
   return out;
 }
 
+/** Fully qualified theorem names, following `namespace`/`section` ... `end` nesting. */
+export function theoremNames(source: string): string[] {
+  const out: string[] = [];
+  const scope: string[] = [];
+  for (const line of codeLines(source)) {
+    const open = /^\s*namespace\s+([A-Za-z_][\w.']*)/.exec(line)?.[1];
+    if (open) scope.push(open);
+    else if (/^\s*end\s+([A-Za-z_][\w.']*)?\s*$/.test(line) && !/^\s*end\s+by/.test(line)) scope.pop();
+    const name = /^\s*(?:theorem|lemma)\s+([A-Za-z_][\w.']*)/.exec(line)?.[1];
+    if (name) out.push([...scope, name].join("."));
+  }
+  return out;
+}
+
 export function normalize(statement: string): string {
   return statement.replace(/\s+/g, " ").replace(/\(\s+/g, "(").replace(/\s+\)/g, ")").trim();
 }

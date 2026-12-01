@@ -28,6 +28,12 @@ interface World {
   trackedSpecs: boolean;
   /** The spec agent also writes a helper module that it never declared. */
   extraSpecFile: boolean;
+  /** Extra line smuggled into the proof file by the prover. */
+  cheat: string;
+  /** The prover closes a different statement than the spec declared. */
+  wrongTheorem: boolean;
+  /** Axioms the stub audit reports. */
+  auditAxioms: string;
 }
 
 const STATE_PATH = "/repo/.pi/pipe/runs/r-1/state.json";
@@ -63,6 +69,7 @@ function world(over: Partial<World> = {}): World {
           [base + "/Spec/" + id + ".Probe.lean", "theorem add_zero_" + id + " : (0 : Nat) + 2 = 2 := by simp\n"],
           [base + "/Spec/" + id + ".Anchors.lean", "#guard (0 + 2) = 2\n"],
           [base + "/Check-" + id + ".lean", "#print axioms add_zero_" + id + "\n"],
+          [base + "/Proo/" + id + ".lean", "theorem " + (over.wrongTheorem ? "something_else_" + id : "add_zero_" + id) + " : (0 : Nat) + 2 = 2 := by simp\n" + (over.cheat ? "\n" + over.cheat + "\n" : "")],
         ];
       }),
     ]),
@@ -80,6 +87,9 @@ function world(over: Partial<World> = {}): World {
     concurrency: 1,
     trackedSpecs: false,
     extraSpecFile: false,
+    cheat: "",
+    wrongTheorem: false,
+    auditAxioms: "propext, Classical.choice, Quot.sound",
     ...over,
   };
 }
@@ -106,7 +116,13 @@ function shell(w: World, command: string): { exitCode: number; output: string } 
     return { exitCode: 0, output: "" };
   }
   if (is("sleep ")) return { exitCode: 0, output: "" };
-  if (is("checkout") && is("--")) return w.tamper ? { exitCode: 1, output: "error: pathspec did not match" } : { exitCode: 0, output: "" };
+  if (is("checkout") && is("--")) {
+    if (!w.tamper) return { exitCode: 0, output: "" };
+    // The prover edited the spec and the restore failed: the file keeps the edited text.
+    const file = /work\/r-1\/[^/]+\/(Spec\/[^'"]+\.lean)/.exec(command)?.[1];
+    if (file) w.files.set("/repo/.pi/pipe/work/r-1/" + (/work\/r-1\/([^/]+)\//.exec(command)?.[1] ?? "t1") + "/" + file, "theorem add_zero_t1 : True := by trivial\n");
+    return { exitCode: 1, output: "error: pathspec did not match" };
+  }
   if (is("ls-files")) return { exitCode: 0, output: "" };
   if (is("status --porcelain")) {
     const id = /work\/r-1\/([^/'"]+)/.exec(command)?.[1] ?? "t1";
@@ -118,6 +134,7 @@ function shell(w: World, command: string): { exitCode: number; output: string } 
   }
   if (is("Probe.lean")) return w.trivialProbe ? { exitCode: 0, output: "" } : { exitCode: 1, output: "error: unsolved goals" };
   if (is("Check-")) return { exitCode: 0, output: "'add_zero' depends on axioms: [propext, Classical.choice]" };
+  if (is("PipeAudit")) return { exitCode: 0, output: "'add_zero' depends on axioms: [" + w.auditAxioms + "]" };
   if (is("lake build")) return { exitCode: 0, output: "Built Demo" };
   if (is("lean-fmt")) return { exitCode: 0, output: "" };
   if (is("lake env lean")) return { exitCode: 0, output: "" };
@@ -192,6 +209,10 @@ describe("pipeline program", () => {
     // Every item owns a checkout and a branch: no two items can share a working tree.
     expect(w.commands.some((c) => c.includes("work/r-1/t1"))).toBe(true);
     expect(w.commands.some((c) => c.includes("merge") && c.includes("pipe/r-1/t1"))).toBe(true);
+    // One commit style for the whole pipeline: spec|proof(<id>): title, merge ..., wire: ...
+    const messages = w.commands.filter((c) => c.includes(" commit ") && c.includes(" -m ")).map((c) => /-m '([^']*)'/.exec(c)?.[1] ?? "");
+    expect(messages.length).toBeGreaterThan(0);
+    expect(messages.filter((m) => !/^(spec|proof)\([^)]+\): .+|^merge .+|^wire: .+$/.test(m))).toEqual([]);
   });
 
   it("is deterministic: identical inputs give an identical transition trace", async () => {
@@ -302,6 +323,40 @@ describe("pipeline program", () => {
     expect(item.gates["probe_declared"]!.verdict).toBe("green");
     expect(item.gates["adds_only"]!.verdict).toBe("green");
     expect(item.digests["probeFile"]).toBe("Spec/t1.Probe.lean");
+  });
+
+  it("refuses an axiom the prover smuggled into its own file", async () => {
+    const code = await bundle();
+    const w = world({ cheat: "axiom cheat_axiom : False" });
+    let out = await run(code, w, "start");
+    w.state = JSON.parse(w.files.get(STATE_PATH)!) as RunState;
+    for (let i = 0; i < 8 && out.nextTick; i++) out = await tick(code, w);
+    w.state = JSON.parse(w.files.get(STATE_PATH)!) as RunState;
+    expect(w.state.items[0]!.lastFailure).toContain("no_tamper");
+    expect(w.state.merge.mergedInto).toBe(null);
+  });
+
+  it("refuses a proof that closes a different statement", async () => {
+    const code = await bundle();
+    const w = world({ wrongTheorem: true });
+    let out = await run(code, w, "start");
+    w.state = JSON.parse(w.files.get(STATE_PATH)!) as RunState;
+    for (let i = 0; i < 8 && out.nextTick; i++) out = await tick(code, w);
+    w.state = JSON.parse(w.files.get(STATE_PATH)!) as RunState;
+    expect(w.state.items[0]!.lastFailure).toContain("statements_proven");
+    expect(w.state.merge.mergedInto).toBe(null);
+    expect(w.state.merge.mergedInto).toBe(null);
+  });
+
+  it("refuses an audit that reports an axiom outside the allowlist", async () => {
+    const code = await bundle();
+    const w = world({ auditAxioms: "propext, Mystery.assumption" });
+    let out = await run(code, w, "start");
+    w.state = JSON.parse(w.files.get(STATE_PATH)!) as RunState;
+    for (let i = 0; i < 8 && out.nextTick; i++) out = await tick(code, w);
+    w.state = JSON.parse(w.files.get(STATE_PATH)!) as RunState;
+    expect(w.state.items[0]!.lastFailure).toContain("axioms");
+    expect(w.state.merge.mergedInto).toBe(null);
   });
 
   it("survives a spec helper file the agent never declared", async () => {

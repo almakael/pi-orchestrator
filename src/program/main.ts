@@ -1,7 +1,8 @@
 // The pipeline tick. Deterministic control flow; models only inside the four roles.
 import { parseConfig, type Config } from "../shared/config.js";
 import { judgeProbe, judgeShell, shellGates, tail, type GateVars, type ShellGate } from "../shared/gates.js";
-import { checkAxioms, checkProbes, extractTheorems, findAxioms, findSorry } from "../shared/leanstmt.js";
+import { checkAxioms, checkProbes, extractTheorems, findAxioms, findSorry, theoremNames } from "../shared/leanstmt.js";
+import { scanProof } from "../shared/tamper.js";
 import { apply } from "../shared/transitions.js";
 import { allDone, answerQuestion, digest, layout, modified, openQuestions, overlaps, parseStatus, readyBatch, repairClaims, reportLine, retryItem, stepItem } from "../shared/state-core.js";
 import { specImports, withSpecGlobs } from "../shared/lakefile.js";
@@ -626,15 +627,31 @@ async function runStage(state: RunState, cfg: Config, home: string, item: Item):
       gates.push({ name: "spec_unchanged", risk: "hard", verdict: unchanged ? "green" : "red", detail: unchanged ? "spec digest" : "spec differs from its commit" });
     }
     if (cfg.profile !== "ts-code") {
-      // One check file per item: a shared root Check.lean is a file two items cannot both own.
-      const checkFile = item.files.find((f) => /(^|\/)Check[^/]*\.lean$/.test(f));
-      if (!checkFile) {
-        gates.push({ name: "axioms", risk: "hard", verdict: "red", detail: "no check file was written" });
-      } else {
-        const axiomsOut = await remote(cfg, "cd " + q(remoteDir(cfg, state, item)) + " && " + cfg.commands.checkFile + " " + q(checkFile), 300_000);
-        const axioms = checkAxioms(axiomsOut.output, cfg.axioms);
-        gates.push({ name: "axioms", risk: "hard", verdict: axioms.ok ? "green" : "red", detail: axioms.unexpected.length > 0 ? axioms.unexpected.join(", ") : tail(axiomsOut.output) });
-      }
+      const lean = item.files.filter((f) => f.endsWith(".lean"));
+      const text = new Map(await Promise.all(lean.map(async (f) => [f, await readText(worktree(state, item) + "/" + f).catch(() => "")] as const)));
+
+      // A proof may not bring its own assumptions: no axiom, no sorry, no option that hides one.
+      // The spec itself carries `sorry` by design; only what the prover adds is scanned.
+      const written = lean.filter((f) => !f.startsWith("Spec/"));
+      const violations = written.flatMap((f) => scanProof(f, text.get(f) ?? "", { allowNativeDecide: cfg.allowNativeDecide !== false, allowedOptions: ["maxHeartbeats"] }));
+      gates.push({ name: "no_tamper", risk: "hard", verdict: violations.length === 0 ? "green" : "red", detail: violations.slice(0, 3).map((v) => v.path + ": " + v.reason).join("; ") });
+
+      // The prover must close the statements the spec declared, not some other theorem it liked.
+      const isProof = (f: string) => f.endsWith(".lean") && !f.startsWith("Spec/") && !/(^|\/)Check[^/]*\.lean$/.test(f);
+      const proved = lean.filter(isProof).flatMap((f) => theoremNames(text.get(f) ?? ""));
+      // Per file: a joined text lets one theorem's header swallow the next file's `by sorry`.
+      const wanted = (await Promise.all(vars2.specFiles.map((f) => readText(worktree(state, item) + "/" + f).catch(() => "")))).flatMap((t) => extractTheorems(t)).map((t) => t.name.split(".").pop() ?? t.name);
+      const missing = wanted.filter((n) => !proved.some((p) => (p.split(".").pop() ?? p) === n));
+      gates.push({ name: "statements_proven", risk: "hard", verdict: missing.length === 0 ? "green" : "red", detail: missing.length === 0 ? wanted.length + " statement(s)" : "not proven: " + missing.join(", ") });
+
+      // Our own audit file, not the agent's: every theorem it declared, kernel-checked for axioms.
+      const audit = "PipeAudit" + item.id.replace(/[^A-Za-z0-9]/g, "") + ".lean";
+      const imports = [...new Set(lean.filter(isProof).map((f) => f.replace(/\.lean$/, "").replace(/\//g, ".")))];
+      await writeText(worktree(state, item) + "/" + audit, imports.map((m) => "import " + m).join("\n") + "\n\n" + proved.map((n) => "#print axioms " + n).join("\n") + "\n");
+      const axiomsOut = await remote(cfg, "cd " + q(remoteDir(cfg, state, item)) + " && " + cfg.commands.checkFile + " " + q(audit), 300_000);
+      await sh("rm -f " + q(worktree(state, item) + "/" + audit), 30_000);
+      const axioms = checkAxioms(axiomsOut.output, cfg.axioms);
+      gates.push({ name: "axioms", risk: "hard", verdict: axioms.ok ? "green" : "red", detail: axioms.unexpected.length > 0 ? "unexpected: " + axioms.unexpected.join(", ") : proved.length + " theorem(s) clean" });
     }
     record(item, gates);
     const red = hardRed(gates);

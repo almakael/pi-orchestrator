@@ -31,6 +31,8 @@ export interface Config {
   /** "block" parks an item on every agent question; "default" lets it proceed and records the question. */
   questions: { mode: "block" | "default" };
   axioms: string[];
+  /** 'native_decide' trusts the compiler through Lean.ofReduceBool. Off unless a project asks. */
+  allowNativeDecide: boolean;
   /** Extra extensions granted to research agents (e.g. donsetch). */
   agentExtensions: string[];
 }
@@ -57,7 +59,9 @@ export const DEFAULT_CONFIG: Config = {
     localTest: "npm test",
   },
   questions: { mode: "default" },
-  axioms: ["propext", "Classical.choice", "Quot.sound"],
+  axioms: ["propext", "Classical.choice", "Quot.sound", "Lean.ofReduceBool"],
+  // native_decide is honest but weaker: the kernel trusts compiled code instead of re-checking it.
+  allowNativeDecide: true,
   agentExtensions: ["donsetch"],
 };
 
@@ -151,6 +155,10 @@ export function parseConfig(raw: unknown): { ok: true; config: Config } | { ok: 
       return { ok: false, error: "config.axioms: expected an array of strings" };
     }
     c.axioms = [...(r.axioms as string[])];
+  }
+  if (r.allowNativeDecide !== undefined) {
+    if (typeof r.allowNativeDecide !== "boolean") return { ok: false, error: "config.allowNativeDecide: expected a boolean" };
+    c.allowNativeDecide = r.allowNativeDecide;
   }
   if (r.agentExtensions !== undefined) {
     if (!Array.isArray(r.agentExtensions) || r.agentExtensions.some((a) => typeof a !== "string")) {
