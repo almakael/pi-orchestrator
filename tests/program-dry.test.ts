@@ -193,9 +193,11 @@ describe("pipeline program", () => {
     const code = await bundle();
     const w = world();
     const seen: string[] = [];
+    const reports: string[] = [];
     let action = "start";
     for (let i = 0; i < 12; i++) {
       const out = await run(code, w, action);
+      reports.push(out.report);
       action = "tick";
       w.state = JSON.parse(w.files.get(STATE_PATH)!) as RunState;
       seen.push(w.state.items[0]?.status ?? "none");
@@ -206,6 +208,9 @@ describe("pipeline program", () => {
     expect(seen).toContain("merge");
     expect(w.state.merge.mergedInto).toBe("main");
     expect(w.state.items[0]!.lastReply).toBe("proved");
+    // Every report ends with what happens next, in words, without asking the model.
+    expect(reports.filter((r) => !r.includes(" · next: "))).toEqual([]);
+    expect(reports.at(-1)).toContain("next: nothing left");
     // Every item owns a checkout and a branch: no two items can share a working tree.
     expect(w.commands.some((c) => c.includes("work/r-1/t1"))).toBe(true);
     expect(w.commands.some((c) => c.includes("merge") && c.includes("pipe/r-1/t1"))).toBe(true);

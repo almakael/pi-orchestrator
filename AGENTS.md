@@ -33,7 +33,8 @@ The kernel rejects a false proof; it accepts one that assumes what it must prove
 that gap, none of them reading the model's word:
 
 - `no_tamper` scans every file the prover wrote for `axiom`, `sorry`, `admit`, `native_decide`
-  (unless `allowNativeDecide`), metaprogramming (`elab`, `run_cmd`, `unsafe`, `macro`, `#eval`,
+  (rejected unless a project sets `allowNativeDecide: true`, and then the audit shows
+  `Lean.ofReduceBool`), metaprogramming (`elab`, `run_cmd`, `unsafe`, `macro`, `#eval`,
   `implemented_by`) and `set_option` other than `maxHeartbeats`.
 - `statements_proven` requires every theorem the spec declared to appear by name in the prover's files.
 - `axioms` writes its own `PipeAudit<Item>.lean` — imports of the prover's modules and `#print axioms`
@@ -146,6 +147,12 @@ or the runtime, and the conformance grid is finite even though the theorems are 
 `NO_SHELL_GATES` names the stages that deliberately have no shell gate per profile, with a reason. A test
 demands, for every (profile, stage) pair, either a reason or a non-empty list containing a hard gate, and
 unique gate names. It checks declarations, not effectiveness: a gate that always passes is still a gate.
+
+## Every report carries the next step
+
+`main()` appends `· next: <item>: <action>` to every tick report (`nextPlan` in
+`state-core`): item by item, what the next tick will do, in words. It is derived from item statuses,
+so it cannot drift from what the pipeline actually does. A finished run reads `next: nothing left`.
 
 ## What not to add
 

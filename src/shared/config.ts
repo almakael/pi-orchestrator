@@ -59,9 +59,9 @@ export const DEFAULT_CONFIG: Config = {
     localTest: "npm test",
   },
   questions: { mode: "default" },
-  axioms: ["propext", "Classical.choice", "Quot.sound", "Lean.ofReduceBool"],
+  axioms: ["propext", "Classical.choice", "Quot.sound"],
   // native_decide is honest but weaker: the kernel trusts compiled code instead of re-checking it.
-  allowNativeDecide: true,
+  allowNativeDecide: false,
   agentExtensions: ["donsetch"],
 };
 

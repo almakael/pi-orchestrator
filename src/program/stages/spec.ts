@@ -1,0 +1,112 @@
+// One stage of one item. Every function here is pure dispatch: state in, state out, no scheduler.
+import type { Config } from "../../shared/config.js";
+import type { GateResult, Item, RunState, TickOutput } from "../../shared/types.js";
+import { allDone, answerQuestion, assumed, absorbQuestions, branchOf, checkAxioms, checkProbes, changeVerdict, changed, commit, digest, event, extractTheorems, findAxioms, findSorry, gateVars, hardRed, isLocalLean, layout, loadConfig, loadState, modified, move, openQuestions, overlaps, parseStatus, prompt, promptBody, q, readText, readyBatch, record, remote, remoteDir, repairClaims, reportLine, retryItem, rewritten, runGate, saveState, scanProof, selftest, sh, slug, specVerdict, stageGates, START, SLACK_MS, stepItem, tail, theoremNames, wireSpec, worktree, writeText } from "../runtime.js";
+
+/** spec stage. */
+export async function stageSpec(state: RunState, cfg: Config, home: string, item: Item): Promise<TickOutput> {
+  const tpl = await prompt(home, "spec");
+  const result = await agents.run({
+    task: promptBody(tpl, { requirement: state.requirement, item: item.title, files: item.files.join(", "), category: cfg.profile, hint: item.hint ?? "", failure: item.lastFailure ?? "" }),
+    name: "spec-" + item.id,
+    model: cfg.model.spec,
+    // No shell: a spec stage that can run `lake build` stalls a Mathlib project for minutes. The ban
+    // is the tool set, not a sentence in the prompt, so the model cannot ignore it.
+    tools: ["read", "grep", "find", "ls", "write", "edit"],
+    writableRoots: [worktree(state, item)],
+    shell: "unconfined",
+    cwd: worktree(state, item),
+    timeoutMs: cfg.agentTimeoutMs,
+    schema: {
+      type: "object",
+      required: ["specFiles", "probeFile", "anchorsFile"],
+      additionalProperties: false,
+      properties: {
+        specFiles: { type: "array", minItems: 1, items: { type: "string" } },
+        probeFile: { type: "string" },
+        anchorsFile: { type: "string" },
+        questions: { type: "array", items: { type: "string" } },
+        assumptions: { type: "array", items: { type: "string" } },
+      },
+    },
+  });
+  const value = result.value as { specFiles: string[]; probeFile: string; anchorsFile: string; questions?: string[]; assumptions?: string[] } | undefined;
+  if (result.status !== "completed" || !value) {
+    move(state, item, "fail", "spec agent failed: " + (result.error ?? result.status));
+    return { status: "progress", report: reportLine(state, item, "spec agent failed"), questions: openQuestions(state), nextTick: !("escalated" === item.status) };
+  }
+  // The declared probe and anchors belong to the item too: an unchanged file is invisible to
+  // git status, and without this a re-run over an already merged spec loses its probe.
+  item.files = [...new Set([...(await changed(state, item)), ...value.specFiles, value.probeFile, value.anchorsFile])]
+    .filter(Boolean)
+    .sort();
+  const specLayout = layout(item.files);
+  item.digests.anchorsPath = specLayout.anchors ?? "";
+  item.digests.probeFile = specLayout.probe ?? "";
+  const declared = value.specFiles.every((f) => item.files.includes(f));
+  // Rewriting the item's own spec artifacts is normal on a re-run; rewriting anything else is not.
+  const own = new Set([...value.specFiles, value.probeFile, value.anchorsFile]);
+  // lakefile.toml is pipeline-owned: the Spec library is derived, not written by an agent.
+  const inPlace = (await rewritten(state, item)).filter((f) => !own.has(f) && f !== "lakefile.toml");
+  // The spec stage owns exactly the files it declared. A Check file here is the prover's job, and
+  // leaving one behind would wedge every retry, so it is reverted here rather than only reported.
+  const strays = (await changed(state, item)).filter((f) => !own.has(f) && f !== "lakefile.toml");
+  if (strays.length > 0) {
+    await sh("git -C " + q(worktree(state, item)) + " checkout -- " + strays.map(q).join(" ") + " 2>/dev/null; git -C " + q(worktree(state, item)) + " clean -fdq -- " + strays.map(q).join(" "), 60_000);
+    item.files = item.files.filter((f) => !strays.includes(f));
+  }
+  const outside = state.items
+    .filter((other) => other.id !== item.id)
+    .flatMap((other) => overlaps(item.files, other.files));
+  // Wire the Spec library in this worktree first: the probe and the proof import these modules,
+  // and `lake build <module>` only knows targets a library declares.
+  await wireSpec(worktree(state, item), specLayout.spec.map((f) => f.replace(/\.lean$/, "").replace(/\//g, ".")));
+  const specSource = (await Promise.all(value.specFiles.map((f) => readText(worktree(state, item) + "/" + f).catch(() => "")))).join("\n");
+  const probeSource = await readText(worktree(state, item) + "/" + value.probeFile).catch(() => "");
+  const theorems = extractTheorems(specSource);
+  const pure: GateResult[] = [
+    { name: "statements_present", risk: "hard", verdict: theorems.length > 0 ? "green" : "red", detail: theorems.length + " statement(s)" },
+    { name: "probe_matches", risk: "hard", verdict: checkProbes(specSource, probeSource).ok ? "green" : "red", detail: checkProbes(specSource, probeSource).problems.join("; ") },
+    { name: "no_new_axiom", risk: "hard", verdict: findAxioms(specSource).length === 0 ? "green" : "red", detail: findAxioms(specSource).join("; ") },
+    { name: "probe_declared", risk: "hard", verdict: specLayout.probe !== null ? "green" : "red", detail: specLayout.probe ?? "no Spec/<Name>.Probe.lean" },
+    { name: "files_declared", risk: "hard", verdict: declared ? "green" : "red", detail: declared ? "" : "agent named files it did not write" },
+    { name: "files_disjoint", risk: "hard", verdict: outside.length === 0 ? "green" : "red", detail: outside.join(", ") },
+    // Soft: the files were reverted above, so this is a note about the agent, not a blocker.
+    { name: "files_owned", risk: "soft", verdict: strays.length === 0 ? "green" : "red", detail: strays.join(", ") },
+    { name: "adds_only", risk: "hard", verdict: inPlace.length === 0 ? "green" : "red", detail: inPlace.join(", ") },
+  ];
+  const shell = await stageGates(cfg.profile, "spec", gateVars(state, item, cfg), cfg, state, item);
+  const gates = [...pure, ...shell];
+  record(item, gates);
+  item.assumptions = value.assumptions ?? [];
+  const blocked = await absorbQuestions(state, item, cfg, value.questions ?? []);
+  const red = hardRed(gates);
+  if (red) {
+    move(state, item, "fail", red.name + ": " + red.detail);
+    return { status: "progress", report: reportLine(state, item, "spec gate red: " + red.name), questions: openQuestions(state), nextTick: item.status !== "escalated" };
+  }
+  if (blocked) {
+    return { status: "waiting_human", report: reportLine(state, item, "spec needs answers"), questions: openQuestions(state), nextTick: false };
+  }
+  const c = await commit(state, item, "spec(" + item.id + "): " + item.title);
+  // The digest has to cover exactly the files the proof stage restores and compares, which are the
+  // ones layout() calls spec files: an extra helper under Spec/ would otherwise look like tampering.
+  const restoreSource = (await Promise.all(specLayout.spec.map((f) => readText(worktree(state, item) + "/" + f).catch(() => "")))).join("\n");
+  item.digests.spec = digest(restoreSource);
+  item.digests.specCommit = c.sha;
+  move(state, item, "advance");
+  return { status: "progress", report: reportLine(state, item, "spec green, " + theorems.length + " statement(s)" + assumed(item)), questions: [], nextTick: true };
+}
+
+/** specReview stage. */
+export async function stageSpecReview(state: RunState, cfg: Config, home: string, item: Item): Promise<TickOutput> {
+  const specSource = (await Promise.all(item.files.map((f) => readText(worktree(state, item) + "/" + f).catch(() => "")))).join("\n");
+  const choice = await specVerdict(state, cfg, item, specSource);
+  record(item, [{ name: "spec_review", risk: "soft", verdict: choice === "accept" ? "green" : "red", detail: choice }]);
+  if (choice === "accept") {
+    move(state, item, "advance");
+    return { status: "progress", report: reportLine(state, item, "spec review accepted"), questions: [], nextTick: true };
+  }
+  move(state, item, "fail", "spec review: " + choice);
+  return { status: "progress", report: reportLine(state, item, "spec review rejected: " + choice), questions: openQuestions(state), nextTick: item.status !== "escalated" };
+}

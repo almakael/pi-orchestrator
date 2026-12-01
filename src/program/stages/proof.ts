@@ -1,0 +1,96 @@
+// One stage of one item. Every function here is pure dispatch: state in, state out, no scheduler.
+import type { Config } from "../../shared/config.js";
+import type { GateResult, Item, RunState, TickOutput } from "../../shared/types.js";
+import { allDone, answerQuestion, assumed, absorbQuestions, branchOf, checkAxioms, checkProbes, changeVerdict, changed, commit, digest, event, extractTheorems, findAxioms, findSorry, gateVars, hardRed, isLocalLean, layout, loadConfig, loadState, modified, move, openQuestions, overlaps, parseStatus, prompt, promptBody, q, readText, readyBatch, record, remote, remoteDir, repairClaims, reportLine, retryItem, rewritten, runGate, saveState, scanProof, selftest, sh, slug, specVerdict, stageGates, START, SLACK_MS, stepItem, tail, theoremNames, wireSpec, worktree, writeText } from "../runtime.js";
+
+/** proof stage. */
+export async function stageProof(state: RunState, cfg: Config, home: string, item: Item): Promise<TickOutput> {
+  const tpl = await prompt(home, "prover");
+  const specSource = (await Promise.all(item.files.map((f) => readText(worktree(state, item) + "/" + f).catch(() => "")))).join("\n");
+  const result = await agents.run({
+    task: promptBody(tpl, { requirement: state.requirement, item: item.title, spec: specSource.slice(0, 8000), failure: item.lastFailure ?? "", hint: item.hint ?? "" }),
+    name: "prover-" + item.id,
+    model: cfg.model.prover,
+    tools: ["read", "grep", "find", "ls", "write", "edit", "bash"],
+    writableRoots: [worktree(state, item)],
+    shell: "unconfined",
+    cwd: worktree(state, item),
+    timeoutMs: cfg.agentTimeoutMs,
+  });
+  if (result.status !== "completed") {
+    move(state, item, "fail", "prover failed: " + (result.error ?? result.status));
+    return { status: "progress", report: reportLine(state, item, "prover failed"), questions: openQuestions(state), nextTick: item.status !== "escalated" };
+  }
+  const written = await changed(state, item);
+  item.files = [...new Set([...item.files, ...written])];
+  item.lastReply = String((result as { text?: string }).text ?? "").slice(0, 2000);
+  if (written.length === 0) {
+    move(state, item, "fail", "the prover wrote nothing");
+    return { status: "progress", report: reportLine(state, item, "prover wrote nothing"), questions: openQuestions(state), nextTick: item.status !== "escalated" };
+  }
+  const vars2 = gateVars(state, item, cfg);
+  const gates: GateResult[] = [];
+  gates.push(...(await stageGates(cfg.profile, "proof", vars2, cfg, state, item)));
+  const specFiles = vars2.specFiles;
+  if (specFiles.length > 0) {
+    const restored = await sh("git -C " + q(worktree(state, item)) + " checkout " + q(item.digests.specCommit ?? "HEAD") + " -- " + specFiles.map(q).join(" "), 60_000);
+    gates.push({ name: "spec_restored", risk: "hard", verdict: restored.exitCode === 0 ? "green" : "red", detail: tail(restored.output) });
+    const now = (await Promise.all(specFiles.map((f) => readText(worktree(state, item) + "/" + f).catch(() => "")))).join("\n");
+    // The invariant is "byte-identical to the spec commit". The stored digest is the fast path; the
+    // commit itself is the authority, so a digest recorded over a different file set cannot fake a red.
+    const commit = item.digests.specCommit ?? "HEAD";
+    const atCommit = (await Promise.all(specFiles.map(async (f) => (await sh("git -C " + q(worktree(state, item)) + " show " + q(commit + ":" + f), 30_000)).output))).join("\n");
+    const unchanged = digest(now) === item.digests.spec || digest(now) === digest(atCommit);
+    gates.push({ name: "spec_unchanged", risk: "hard", verdict: unchanged ? "green" : "red", detail: unchanged ? "spec digest" : "spec differs from its commit" });
+  }
+  if (cfg.profile !== "ts-code") {
+    const lean = item.files.filter((f) => f.endsWith(".lean"));
+    const text = new Map(await Promise.all(lean.map(async (f) => [f, await readText(worktree(state, item) + "/" + f).catch(() => "")] as const)));
+
+    // A proof may not bring its own assumptions: no axiom, no sorry, no option that hides one.
+    // The spec itself carries `sorry` by design; only what the prover adds is scanned.
+    const written = lean.filter((f) => !f.startsWith("Spec/"));
+    const violations = written.flatMap((f) => scanProof(f, text.get(f) ?? "", { allowNativeDecide: cfg.allowNativeDecide !== false, allowedOptions: ["maxHeartbeats"] }));
+    gates.push({ name: "no_tamper", risk: "hard", verdict: violations.length === 0 ? "green" : "red", detail: violations.slice(0, 3).map((v) => v.path + ": " + v.reason).join("; ") });
+
+    // The prover must close the statements the spec declared, not some other theorem it liked.
+    const isProof = (f: string) => f.endsWith(".lean") && !f.startsWith("Spec/") && !/(^|\/)Check[^/]*\.lean$/.test(f);
+    const proved = lean.filter(isProof).flatMap((f) => theoremNames(text.get(f) ?? ""));
+    // Per file: a joined text lets one theorem's header swallow the next file's `by sorry`.
+    const wanted = (await Promise.all(vars2.specFiles.map((f) => readText(worktree(state, item) + "/" + f).catch(() => "")))).flatMap((t) => extractTheorems(t)).map((t) => t.name.split(".").pop() ?? t.name);
+    const missing = wanted.filter((n) => !proved.some((p) => (p.split(".").pop() ?? p) === n));
+    gates.push({ name: "statements_proven", risk: "hard", verdict: missing.length === 0 ? "green" : "red", detail: missing.length === 0 ? wanted.length + " statement(s)" : "not proven: " + missing.join(", ") });
+
+    // Our own audit file, not the agent's: every theorem it declared, kernel-checked for axioms.
+    const audit = "PipeAudit" + item.id.replace(/[^A-Za-z0-9]/g, "") + ".lean";
+    const imports = [...new Set(lean.filter(isProof).map((f) => f.replace(/\.lean$/, "").replace(/\//g, ".")))];
+    await writeText(worktree(state, item) + "/" + audit, imports.map((m) => "import " + m).join("\n") + "\n\n" + proved.map((n) => "#print axioms " + n).join("\n") + "\n");
+    const axiomsOut = await remote(cfg, "cd " + q(remoteDir(cfg, state, item)) + " && " + cfg.commands.checkFile + " " + q(audit), 300_000);
+    await sh("rm -f " + q(worktree(state, item) + "/" + audit), 30_000);
+    const axioms = checkAxioms(axiomsOut.output, cfg.axioms);
+    gates.push({ name: "axioms", risk: "hard", verdict: axioms.ok ? "green" : "red", detail: axioms.unexpected.length > 0 ? "unexpected: " + axioms.unexpected.join(", ") : proved.length + " theorem(s) clean" });
+  }
+  record(item, gates);
+  const red = hardRed(gates);
+  if (red) {
+    move(state, item, "fail", red.name + ": " + red.detail);
+    return { status: "progress", report: reportLine(state, item, "proof gate red: " + red.name), questions: openQuestions(state), nextTick: item.status !== "escalated" };
+  }
+  await commit(state, item, "proof(" + item.id + "): " + item.title);
+  move(state, item, "advance");
+  return { status: "progress", report: reportLine(state, item, "proof green"), questions: [], nextTick: true };
+}
+
+/** antiTamper stage. */
+export async function stageAntiTamper(state: RunState, cfg: Config, home: string, item: Item): Promise<TickOutput> {
+  const vars = gateVars(state, item, cfg);
+  const gates = await stageGates(cfg.profile, "antiTamper", vars, cfg, state, item);
+  record(item, gates);
+  const red = hardRed(gates);
+  if (red) {
+    move(state, item, "fail", red.name + ": " + red.detail);
+    return { status: "progress", report: reportLine(state, item, "anti-tamper red: " + red.name), questions: openQuestions(state), nextTick: item.status !== "escalated" };
+  }
+  move(state, item, "advance");
+  return { status: "progress", report: reportLine(state, item, "anti-tamper green"), questions: [], nextTick: true };
+}

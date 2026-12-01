@@ -12,14 +12,36 @@ const ORDER = [
   "src/shared/gates.ts",
   "src/shared/config.ts",
   "src/shared/lakefile.ts",
+  "src/program/runtime.ts",
+  "src/program/stages/spec.ts",
+  "src/program/stages/proof.ts",
+  "src/program/stages/merge.ts",
   "src/program/main.ts",
 ];
 
-const isImport = (line) => line.startsWith("import ");
+// A re-export is a module-system idea: in one concatenated text it is an empty statement with
+// syntax in it, so it is stripped with the imports.
+const isImport = (line) => line.startsWith("import ") || line.startsWith("export {") || line.startsWith("export type ");
+// A multi-line import block survives a per-line filter, so the block is skipped as a unit.
+const stripImports = (lines) => {
+  const kept = [];
+  let inBlock = false;
+  for (const line of lines) {
+    if (inBlock) {
+      if (line.includes("} from ")) inBlock = false;
+      continue;
+    }
+    if (/^import \{$/.test(line.trim()) || (/^import \{/.test(line) && !line.includes("from"))) {
+      inBlock = true;
+      continue;
+    }
+    if (!isImport(line)) kept.push(line);
+  }
+  return kept;
+};
+
 const strip = (text) =>
-  text
-    .split(NL)
-    .filter((line) => !isImport(line))
+  stripImports(text.split(NL))
     .map((line) => (line.startsWith("export ") ? line.slice(7) : line))
     .join(NL);
 

@@ -1,0 +1,368 @@
+// The pipeline tick. Deterministic control flow; models only inside the four roles.
+import { parseConfig, type Config } from "../shared/config.js";
+import { judgeProbe, judgeShell, shellGates, tail, type GateVars, type ShellGate } from "../shared/gates.js";
+// Stages import one facade: whatever the runtime does not own itself, it re-exports.
+export { allDone, answerQuestion, digest, layout, modified, nextPlan, openQuestions, overlaps, parseStatus, readyBatch, repairClaims, reportLine, retryItem, stepItem } from "../shared/state-core.js";
+export { checkAxioms, checkProbes, extractTheorems, findAxioms, findSorry, theoremNames } from "../shared/leanstmt.js";
+export { tail } from "../shared/gates.js";
+export { scanProof } from "../shared/tamper.js";
+import { checkAxioms, checkProbes, extractTheorems, findAxioms, findSorry, theoremNames } from "../shared/leanstmt.js";
+import { scanProof } from "../shared/tamper.js";
+import { apply } from "../shared/transitions.js";
+import { allDone, answerQuestion, digest, layout, modified, openQuestions, overlaps, parseStatus, readyBatch, repairClaims, reportLine, retryItem, stepItem } from "../shared/state-core.js";
+import { specImports, withSpecGlobs } from "../shared/lakefile.js";
+import type { GateResult, Item, RunState, Stage, TickOutput } from "../shared/types.js";
+
+export const START = Date.now();
+let LIMITS: Config["attempts"] = { spec: 2, specReview: 2, proof: 3, codeReview: 2 };
+export const SLACK_MS = 40_000;
+
+export const q = (s: string) => "'" + s.replace(/'/g, "'\\''") + "'";
+
+export async function sh(command: string, timeoutMs = 120_000): Promise<{ exitCode: number; output: string }> {
+  const raw = await pi.bash({ command, settle: true, timeoutMs }).catch(() => pi.bash({ cmd: command, settle: true, timeoutMs }));
+  const output = String(raw.output ?? "");
+  const exitCode = typeof raw.exitCode === "number" ? raw.exitCode : raw.ok ? 0 : 1;
+  return { exitCode, output };
+}
+
+export const isLocalLean = (cfg: Config) => cfg.leanHost === "local";
+
+/** "local" leanHost means Pi already runs on the Lean box: no ssh, no mirror. */
+export async function remote(cfg: Config, command: string, timeoutMs: number) {
+  if (isLocalLean(cfg)) return sh(command, timeoutMs);
+  return sh("ssh -o BatchMode=yes -o ConnectTimeout=10 " + cfg.leanHost + " " + q(command), timeoutMs);
+}
+
+export async function readText(file: string): Promise<string> {
+  return String(await pi.read({ path: file })).valueOf();
+}
+
+export async function writeText(file: string, text: string): Promise<void> {
+  await pi.write({ path: file, text });
+}
+
+export function slug(id: string): string {
+  return id.replace(/[^A-Za-z0-9._-]+/g, "-");
+}
+
+/** One worktree and one branch per item: two items never share a checkout. */
+export function worktree(state: RunState, item: Item): string {
+  return state.repo + "/.pi/pipe/work/" + state.run + "/" + slug(item.id);
+}
+
+export function branchOf(state: RunState, item: Item): string {
+  return "pipe/" + state.run + "/" + slug(item.id);
+}
+
+/** The Lean host's copy of an item's worktree. Lives under the project, never in /tmp. */
+export function remoteDir(cfg: Config, state: RunState, item: Item): string {
+  const root = cfg.remoteRoot.startsWith("/") ? cfg.remoteRoot : state.repo + "/" + cfg.remoteRoot;
+  return root + "/work/" + state.run + "/" + slug(item.id);
+}
+
+export async function loadConfig(repo: string): Promise<Config> {
+  const raw = await readText(repo + "/.pi/pipe/config.json").catch(() => "");
+  const parsed = parseConfig(raw.trim() ? JSON.parse(raw) : {});
+  if (!parsed.ok) throw new Error(parsed.error);
+  return parsed.config;
+}
+
+export async function loadState(runDir: string): Promise<RunState> {
+  return JSON.parse(await readText(runDir + "/state.json")) as RunState;
+}
+
+export async function saveState(runDir: string, state: RunState): Promise<void> {
+  await writeText(runDir + "/state.json", JSON.stringify(state, null, 2) + "\n");
+}
+
+export async function event(runDir: string, payload: Record<string, unknown>): Promise<void> {
+  const line = JSON.stringify({ at: Date.now(), ...payload }) + "\n";
+  await sh("cat >> " + q(runDir + "/events.ndjson") + " <<'PIPE_EOF'\n" + line + "PIPE_EOF", 15_000);
+}
+
+export async function ensureWorktree(state: RunState, item: Item): Promise<{ ok: boolean; detail: string }> {
+  const dir = worktree(state, item);
+  const probe = await sh("test -d " + q(dir) + " && echo present", 15_000);
+  if (probe.output.includes("present")) return { ok: true, detail: "worktree present" };
+  const created = await sh(
+    "git -C " + q(state.repo) + " worktree add -b " + q(branchOf(state, item)) + " " + q(dir) + " " + q(state.baseRef),
+    120_000,
+  );
+  if (created.exitCode !== 0) return { ok: false, detail: tail(created.output) };
+  // A fresh worktree would rebuild every dependency from source: Mathlib means hours. The packages
+  // directory holds the already-fetched sources and their oleans, so share it with the main checkout.
+  const packages = state.repo + "/.lake/packages";
+  const shared = await sh("mkdir -p " + q(dir + "/.lake") + " && rm -rf " + q(dir + "/.lake/packages") + " && ln -s " + q(packages) + " " + q(dir + "/.lake/packages"), 30_000);
+  return { ok: true, detail: shared.exitCode === 0 ? "worktree ready" : "worktree ready, packages not shared: " + tail(shared.output) };
+}
+
+/** Mirror the branch to leanHost and reset the remote worktree to it. One ssh round trip. */
+export async function syncRemote(state: RunState, item: Item, cfg: Config): Promise<{ ok: boolean; detail: string }> {
+  if (isLocalLean(cfg)) return { ok: true, detail: "local lean" };
+  const repoName = state.repo.replace(/[\\\\/]+$/, "").split(/[\\\\/]/).pop() ?? "repo";
+  const root = cfg.remoteRoot.startsWith("/") ? cfg.remoteRoot : state.repo + "/" + cfg.remoteRoot;
+  const mirror = root + "/" + repoName + ".git";
+  const rwt = remoteDir(cfg, state, item);
+  const pushCmd = "git -C " + q(worktree(state, item)) + " push --force " + q(cfg.leanHost + ":" + mirror) + " " + q(branchOf(state, item));
+  // Every item pushes its branch to one shared mirror: two items at once can collide on a ref lock.
+  let pushed = await sh(pushCmd, 180_000);
+  for (let attempt = 0; attempt < 3 && pushed.exitCode !== 0 && /index\.lock|cannot lock ref|failed to lock/i.test(pushed.output); attempt++) {
+    await sh("sleep " + (1 + attempt), 10_000);
+    pushed = await sh(pushCmd, 180_000);
+  }
+  if (pushed.exitCode !== 0) return { ok: false, detail: "push failed: " + tail(pushed.output) };
+  const sync = [
+    "mkdir -p " + q(root + "/work"),
+    "if [ -d " + q(rwt) + " ]; then git -C " + q(rwt) + " fetch --quiet origin && git -C " + q(rwt) + " reset --hard --quiet FETCH_HEAD; "
+      + "else git clone --quiet --branch " + q(branchOf(state, item)) + " " + q(mirror) + " " + q(rwt) + "; fi",
+  ].join(" && ");
+  const done = await remote(cfg, sync, 300_000);
+  return { ok: done.exitCode === 0, detail: done.exitCode === 0 ? "remote synced" : tail(done.output) };
+}
+
+export async function runGate(gate: ShellGate, vars: GateVars, cfg: Config, state: RunState, item: Item): Promise<GateResult> {
+  const command = gate.command(vars);
+  if (gate.where === "remote") {
+    const synced = await syncRemote(state, item, cfg);
+    if (!synced.ok) return { name: gate.name, risk: gate.risk, verdict: "red", detail: synced.detail };
+  }
+  // Gates read the worktree, never the caller's cwd: both modes cd first.
+  const dir = isLocalLean(cfg) ? worktree(state, item) : remoteDir(cfg, state, item);
+  const result = await sh("cd " + q(dir) + " && " + command, gate.timeoutMs);
+  const verdict = gate.name === "probe_not_trivial" ? judgeProbe(result) : judgeShell(result, gate.expect ?? "pass");
+  return { name: gate.name, risk: gate.risk, verdict: verdict.verdict, detail: verdict.detail };
+}
+
+export function gateVars(state: RunState, item: Item, cfg: Config): GateVars {
+  const files = layout(item.files);
+  return {
+    repo: worktree(state, item),
+    specFiles: files.spec,
+    proofFiles: files.proof,
+    anchors: files.anchors ?? "",
+    probeFile: files.probe ?? "",
+    build: cfg.commands.build,
+    checkFile: cfg.commands.checkFile,
+    lint: cfg.commands.lint,
+  };
+}
+
+export async function stageGates(profile: Config["profile"], stage: "spec" | "proof" | "antiTamper" | "postMerge", vars: GateVars, cfg: Config, state: RunState, item: Item): Promise<GateResult[]> {
+  const out: GateResult[] = [];
+  for (const gate of shellGates(profile, stage)) out.push(await runGate(gate, vars, cfg, state, item));
+  return out;
+}
+
+export function hardRed(gates: GateResult[]): GateResult | undefined {
+  return gates.find((g) => g.risk === "hard" && g.verdict === "red");
+}
+
+export function record(item: Item, gates: GateResult[]): void {
+  for (const g of gates) item.gates[g.name] = g;
+}
+
+/** Advance, or fail back. Attempts are consumed here, never by a model. */
+// Optional parameters without a default are counted as required by the guest typechecker: always give one.
+export function move(state: RunState, item: Item, event: "advance" | "fail", failure: string | undefined = undefined): void {
+  const repeated = failure !== undefined && item.lastFailure === failure;
+  const next = stepItem(item, event, repeated, failure ?? null, LIMITS);
+  item.status = next.status;
+  item.attempts = next.attempts;
+  item.lastFailure = next.lastFailure;
+  item.blockedBy = next.blockedBy;
+  // stepItem records the stage that ran out, so /pipe retry can put the item back there.
+  item.failedAt = next.failedAt;
+}
+
+/**
+ * Proves the gates can fail. A gate that never goes red is decoration, so this runs the same commands
+ * on a throwaway worktree: clean tree must pass, a false theorem must be rejected, sorry and axiom
+ * must be visible to the text checks. Any "NO" in the log means the check is not a check.
+ */
+export async function selftest(state: RunState, cfg: Config): Promise<string[]> {
+  const dir = state.repo + "/.pi/pipe/selftest/" + state.run;
+  const log: string[] = [];
+  const run = async (cmd: string) => sh("cd " + q(dir) + " && " + cmd, 900_000);
+  await sh("rm -rf " + q(dir) + " && git -C " + q(state.repo) + " worktree add -q --detach " + q(dir) + " HEAD", 120_000);
+  try {
+    const clean = await run(cfg.commands.build);
+    log.push("clean build green: " + (clean.exitCode === 0 ? "ok" : "RED (" + tail(clean.output, 2) + ")"));
+    await sh("printf " + q("theorem selftest_bad : (1 : Nat) = 2 := rfl\n") + " > " + q(dir + "/Selftest.lean"), 60_000);
+    const broken = await run(cfg.commands.checkFile + " 'Selftest.lean'");
+    log.push("false theorem rejected: " + (broken.exitCode !== 0 ? "ok" : "NO, the checker accepted it"));
+    log.push("sorry detected: " + (findSorry("theorem x : 1 = 2 := by sorry").length > 0 ? "ok" : "NO"));
+    log.push("axiom detected: " + (findAxioms("axiom cheat : False").length > 0 ? "ok" : "NO"));
+    if (cfg.profile === "ts-code") {
+      // node_modules is untracked, so the scratch worktree needs the real one to typecheck at all.
+      await sh("ln -sfn " + q(state.repo + "/node_modules") + " " + q(dir + "/node_modules"), 60_000);
+      const cleanTypes = await run("npm run -s typecheck");
+      await sh("printf " + q("export const bad: number = 'not a number';\n") + " > " + q(dir + "/src/__selftest_bad.ts"), 60_000);
+      const brokenTypes = await run("npm run -s typecheck");
+      log.push("clean typecheck green: " + (cleanTypes.exitCode === 0 ? "ok" : "RED (" + tail(cleanTypes.output, 2) + ")"));
+      log.push("type error rejected: " + (brokenTypes.exitCode !== 0 ? "ok" : "NO, typecheck accepted it"));
+    }
+  } finally {
+    await sh("git -C " + q(state.repo) + " worktree remove --force " + q(dir) + " 2>/dev/null; rm -rf " + q(dir), 120_000);
+  }
+  return log;
+}
+
+/** "default" mode keeps the run moving: the question is recorded and answered with proceed. */
+export async function absorbQuestions(state: RunState, item: Item, cfg: Config, texts: string[]): Promise<boolean> {
+  if (texts.length === 0) return false;
+  for (const text of texts) await question(state, item, text, "proceed");
+  if (cfg.questions.mode === "block") return true;
+  for (const q of state.questions) if (q.item === item.id && q.answer === null) q.answer = "proceed (unattended)";
+  return false;
+}
+
+export function assumed(item: Item): string {
+  return item.assumptions.length === 0 ? "" : " \u00b7 assumed " + item.assumptions.length;
+}
+
+export async function question(state: RunState, item: Item, text: string, fallback: string | null): Promise<void> {
+  const id = "q" + (state.questions.length + 1);
+  state.questions.push({ id, item: item.id, text, options: [], fallback, answer: null });
+  item.blockedBy = [id];
+}
+
+export async function commit(state: RunState, item: Item, message: string): Promise<{ ok: boolean; sha: string; detail: string }> {
+  const dir = worktree(state, item);
+  await sh("git -C " + q(dir) + " add -A", 60_000);
+  const c = await sh("git -C " + q(dir) + " -c user.name=pi-orchestrator -c user.email=pipe@localhost commit -q -m " + q(message), 60_000);
+  const sha = await sh("git -C " + q(dir) + " rev-parse HEAD", 15_000);
+  return { ok: c.exitCode === 0, sha: sha.output.trim(), detail: tail(c.output) };
+}
+
+export async function changed(state: RunState, item: Item): Promise<string[]> {
+  // -uall: without it git collapses a new directory into one entry and the gates never see the probe.
+  const out = await sh("git -C " + q(worktree(state, item)) + " status --porcelain -uall", 30_000);
+  return parseStatus(out.output);
+}
+
+/** Tracked files the worktree changed in place; the spec stage is allowed to add, not to rewrite. */
+export async function rewritten(state: RunState, item: Item): Promise<string[]> {
+  const out = await sh("git -C " + q(worktree(state, item)) + " status --porcelain -uall", 30_000);
+  return modified(out.output);
+}
+
+/**
+ * The Spec library is derived from what the tree imports, so no agent ever edits lakefile.toml: two
+ * items touching that one line is a merge conflict nobody can act on. Runs after a merge, before the
+ * post-merge build, and commits only when the file actually changed.
+ */
+export async function wireSpec(dir: string, extra: string[] = []): Promise<string> {
+  const listing = await sh("cd " + q(dir) + " && git ls-files '*.lean'", 60_000);
+  const files = listing.output.split(String.fromCharCode(10)).map((f) => f.trim()).filter((f) => f.endsWith(".lean"));
+  const sources: string[] = [];
+  for (const file of files.slice(0, 500)) sources.push(await readText(dir + "/" + file).catch(() => ""));
+  const modules = [...new Set([...specImports(sources), ...extra])].sort();
+  const path = dir + "/lakefile.toml";
+  const before = await readText(path).catch(() => "");
+  const after = withSpecGlobs(before, modules);
+  if (after === before) return "";
+  await writeText(path, after);
+  await sh("git -C " + q(dir) + " add lakefile.toml && git -C " + q(dir) + " -c user.name=pi-orchestrator -c user.email=pipe@localhost commit -q -m " + q("wire: spec library from imports"), 120_000);
+  return modules.join(", ");
+}
+
+export async function prompt(home: string, name: string): Promise<string> {
+  return readText(home + "/prompts/" + name + ".md");
+}
+
+export function promptBody(template: string, vars: Record<string, string>): string {
+  let out = template;
+  for (const [key, value] of Object.entries(vars)) {
+    // Prompts use both {{ key }} and {{key}}; no regex, so the guest typechecker stays happy.
+    out = out.split("{{ " + key + " }}").join(value).split("{{" + key + "}}").join(value);
+  }
+  return out;
+}
+
+export const SPEC_VERDICTS = ["accept", "too_weak", "wrong_meaning", "out_of_scope"] as const;
+
+/** Review engines are interchangeable by design: Jev when configured, a schema-bound agent otherwise. */
+export async function specVerdict(state: RunState, cfg: Config, item: Item, specSource: string): Promise<string> {
+  if (cfg.review.engine === "jev") {
+    const verdict = await jev.evaluate({
+      state: { requirement: state.requirement, item: item.title, spec: specSource.slice(0, 6000) },
+      questions: {
+        verdict: {
+          type: "choice",
+          instructions: "Is the Lean statement a faithful and non-trivial formalization of the requirement?",
+          criteria: {
+            accept: "faithful, covers the requirement, not trivially true",
+            too_weak: "true but says less than the requirement asks",
+            wrong_meaning: "formalizes something else or loses a hypothesis",
+            out_of_scope: "solves a different problem",
+          },
+        },
+      },
+    });
+    const choice = verdict.answers.verdict?.choice ?? "wrong_meaning";
+    return (SPEC_VERDICTS as readonly string[]).includes(choice) ? choice : "wrong_meaning";
+  }
+  const tpl = await prompt(input.home, "review");
+  const result = await agents.run({
+    task: promptBody(tpl, { requirement: state.requirement, item: item.title, spec: specSource.slice(0, 8000) }),
+    name: "review-spec-" + item.id,
+    model: cfg.model.review,
+    tools: ["read", "grep", "find", "ls"],
+    readOnly: true,
+    cwd: worktree(state, item),
+    timeoutMs: Math.min(cfg.agentTimeoutMs, 240_000),
+    schema: {
+      type: "object",
+      required: ["verdict"],
+      additionalProperties: false,
+      properties: {
+        verdict: { type: "string", enum: SPEC_VERDICTS },
+        note: { type: "string" },
+      },
+    },
+  });
+  const value = result.value as { verdict?: string } | undefined;
+  const choice = value?.verdict ?? "wrong_meaning";
+  return (SPEC_VERDICTS as readonly string[]).includes(choice) ? choice : "wrong_meaning";
+}
+
+export async function changeVerdict(state: RunState, cfg: Config, item: Item, diff: string): Promise<{ outOfScope: boolean; weakened: boolean; note: string }> {
+  if (cfg.review.engine === "jev") {
+    const verdict = await jev.evaluate({
+      state: { requirement: state.requirement, item: item.title, diff: diff.slice(0, 6000), gates: item.gates },
+      questions: {
+        scope: { type: "noul", instructions: "Does the change touch far more than the item requires?" },
+        proof: { type: "noul", instructions: "Is there evidence the proof was weakened or a statement changed to fit the proof?" },
+      },
+    });
+    return { outOfScope: (verdict.answers.scope?.noul ?? 1) > 0.6, weakened: (verdict.answers.proof?.noul ?? 1) > 0.5, note: "jev" };
+  }
+  const tpl = await prompt(input.home, "code-review");
+  const result = await agents.run({
+    task: promptBody(tpl, { requirement: state.requirement, item: item.title, diff: diff.slice(0, 8000) }),
+    name: "review-code-" + item.id,
+    model: cfg.model.review,
+    tools: ["read", "grep", "find", "ls"],
+    readOnly: true,
+    cwd: worktree(state, item),
+    timeoutMs: Math.min(cfg.agentTimeoutMs, 240_000),
+    schema: {
+      type: "object",
+      required: ["outOfScope", "weakened"],
+      additionalProperties: false,
+      properties: {
+        outOfScope: { type: "boolean" },
+        weakened: { type: "boolean" },
+        note: { type: "string" },
+      },
+    },
+  });
+  const value = result.value as { outOfScope?: boolean; weakened?: boolean; note?: string } | undefined;
+  return { outOfScope: value?.outOfScope === true, weakened: value?.weakened === true, note: String(value?.note ?? "") };
+}
+
+/** First tick: one planner agent turns the requirement into items with owned files. */
+export function setLimits(attempts: Config["attempts"]): void {
+  LIMITS = attempts;
+}

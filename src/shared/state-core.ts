@@ -228,6 +228,24 @@ export function readyBatch<T extends { id: string; status: string }>(items: T[],
   return ready.slice(0, Math.max(1, Math.min(limit, 4)));
 }
 
+/** What the pipeline will do next, in the human's words. Deterministic: no model, no guessing. */
+export function nextPlan(state: RunState): string {
+  const action: Record<string, string> = {
+    spec: "write the spec",
+    specReview: "review the spec",
+    proof: "prove",
+    antiTamper: "run the anti-tamper gates",
+    codeReview: "review the code",
+    merge: "merge into " + state.baseRef,
+    postMerge: "run the post-merge gates",
+    escalated: "waiting for \"/pipe retry <id>\"",
+    waiting_human: "waiting for an answer",
+  };
+  const open = state.items.filter((i) => i.status !== "done");
+  if (open.length === 0) return "nothing left, the run is done";
+  return open.map((i) => i.id + ": " + (action[i.status] ?? i.status)).join("; ");
+}
+
 export function reportLine(state: RunState, item: Item | null, note: string): string {
   const head = item ? item.id + " " + item.status : state.run;
   return head + " · " + note;

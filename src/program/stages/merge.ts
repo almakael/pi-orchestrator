@@ -1,0 +1,64 @@
+// One stage of one item. Every function here is pure dispatch: state in, state out, no scheduler.
+import type { Config } from "../../shared/config.js";
+import type { GateResult, Item, RunState, TickOutput } from "../../shared/types.js";
+import { allDone, answerQuestion, assumed, absorbQuestions, branchOf, checkAxioms, checkProbes, changeVerdict, changed, commit, digest, event, extractTheorems, findAxioms, findSorry, gateVars, hardRed, isLocalLean, layout, loadConfig, loadState, modified, move, openQuestions, overlaps, parseStatus, prompt, promptBody, q, readText, readyBatch, record, remote, remoteDir, repairClaims, reportLine, retryItem, rewritten, runGate, saveState, scanProof, selftest, sh, slug, specVerdict, stageGates, START, SLACK_MS, stepItem, tail, theoremNames, wireSpec, worktree, writeText } from "../runtime.js";
+
+/** codeReview stage. */
+export async function stageCodeReview(state: RunState, cfg: Config, home: string, item: Item): Promise<TickOutput> {
+  const diff = await sh("git -C " + q(worktree(state, item)) + " diff " + q(state.baseRef) + " --stat=200", 120_000);
+  const verdict = await changeVerdict(state, cfg, item, diff.output);
+  record(item, [
+    { name: "review_scope", risk: "soft", verdict: verdict.outOfScope ? "red" : "green", detail: "outOfScope=" + verdict.outOfScope + " " + verdict.note },
+    { name: "review_cheat", risk: "hard", verdict: verdict.weakened ? "red" : "green", detail: "weakened=" + verdict.weakened },
+  ]);
+  const hardNames = ["build", "typecheck", "test", "spec_restored", "spec_unchanged", "probe_not_trivial", "axioms", "anchors", "review_cheat"];
+  const red = hardNames.map((n) => item.gates[n]).find((g) => g !== undefined && g.risk === "hard" && g.verdict === "red");
+  if (red) {
+    move(state, item, "fail", red.name + ": " + red.detail);
+    return { status: "progress", report: reportLine(state, item, "code review red: " + red.name), questions: openQuestions(state), nextTick: item.status !== "escalated" };
+  }
+  move(state, item, "advance");
+  return { status: "progress", report: reportLine(state, item, "code review approved"), questions: [], nextTick: true };
+}
+
+/** merge stage. */
+export async function stageMerge(state: RunState, cfg: Config, home: string, item: Item): Promise<TickOutput> {
+  const vars = gateVars(state, item, cfg);
+  const repo = state.repo;
+  // -c identity: a bare repo or a fresh server has no user.name, and merge refuses to commit without it.
+  const mergeCmd = "git -C " + q(repo) + " -c user.name=pi-orchestrator -c user.email=pipe@localhost merge --no-ff -q -m "
+    + q("merge " + branchOf(state, item) + " (" + item.id + ")") + " " + q(branchOf(state, item));
+  // Two runs may merge at the same moment: git refuses with index.lock, which is a wait, not a conflict.
+  let merged = await sh(mergeCmd, 120_000);
+  for (let attempt = 0; attempt < 3 && merged.exitCode !== 0 && /index\.lock|another git process/i.test(merged.output); attempt++) {
+    await sh("sleep " + (1 + attempt), 10_000);
+    merged = await sh(mergeCmd, 120_000);
+  }
+  if (merged.exitCode !== 0) {
+    // Name the files that actually collided: "merge conflict" alone tells the user nothing to act on.
+    const conflicts = await sh("git -C " + q(repo) + " diff --name-only --diff-filter=U", 30_000);
+    await sh("git -C " + q(repo) + " merge --abort", 60_000);
+    const files = conflicts.output.trim().split("\n").filter(Boolean).slice(0, 3).join(", ");
+    move(state, item, "fail", files ? "merge conflict: " + files : "merge conflict");
+    return { status: "progress", report: reportLine(state, item, "merge conflict"), questions: openQuestions(state), nextTick: item.status !== "escalated" };
+  }
+  state.merge.mergedInto = state.baseRef;
+  const wired = await wireSpec(state.repo);
+  const post = await stageGates(cfg.profile, "postMerge", vars, cfg, state, item);
+  record(item, post);
+  const red = hardRed(post);
+  if (red) {
+    state.merge.postMerge = "red";
+    move(state, item, "fail", "post merge: " + red.name);
+    return { status: "progress", report: reportLine(state, item, "post-merge red: " + red.name), questions: openQuestions(state), nextTick: item.status !== "escalated" };
+  }
+  state.merge.postMerge = "green";
+  move(state, item, "advance");
+  return { status: "progress", report: reportLine(state, item, "merged into " + state.baseRef + (wired ? " · wired " + wired : "")), questions: [], nextTick: true };
+}
+
+/** postMerge stage. */
+export async function stagePostMerge(state: RunState, cfg: Config, home: string, item: Item): Promise<TickOutput> {
+  move(state, item, "advance");
+  return { status: "progress", report: reportLine(state, item, "done"), questions: [], nextTick: true };
+}
