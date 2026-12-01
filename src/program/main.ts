@@ -534,6 +534,13 @@ async function runStage(state: RunState, cfg: Config, home: string, item: Item):
     const own = new Set([...value.specFiles, value.probeFile, value.anchorsFile]);
     // lakefile.toml is pipeline-owned: the Spec library is derived, not written by an agent.
     const inPlace = (await rewritten(state, item)).filter((f) => !own.has(f) && f !== "lakefile.toml");
+    // The spec stage owns exactly the files it declared. A Check file here is the prover's job, and
+    // leaving one behind would wedge every retry, so it is reverted here rather than only reported.
+    const strays = (await changed(state, item)).filter((f) => !own.has(f) && f !== "lakefile.toml");
+    if (strays.length > 0) {
+      await sh("git -C " + q(worktree(state, item)) + " checkout -- " + strays.map(q).join(" ") + " 2>/dev/null; git -C " + q(worktree(state, item)) + " clean -fdq -- " + strays.map(q).join(" "), 60_000);
+      item.files = item.files.filter((f) => !strays.includes(f));
+    }
     const outside = state.items
       .filter((other) => other.id !== item.id)
       .flatMap((other) => overlaps(item.files, other.files));
@@ -550,6 +557,7 @@ async function runStage(state: RunState, cfg: Config, home: string, item: Item):
       { name: "probe_declared", risk: "hard", verdict: specLayout.probe !== null ? "green" : "red", detail: specLayout.probe ?? "no Spec/<Name>.Probe.lean" },
       { name: "files_declared", risk: "hard", verdict: declared ? "green" : "red", detail: declared ? "" : "agent named files it did not write" },
       { name: "files_disjoint", risk: "hard", verdict: outside.length === 0 ? "green" : "red", detail: outside.join(", ") },
+      { name: "files_owned", risk: "hard", verdict: strays.length === 0 ? "green" : "red", detail: strays.join(", ") },
       { name: "adds_only", risk: "hard", verdict: inPlace.length === 0 ? "green" : "red", detail: inPlace.join(", ") },
     ];
     const shell = await stageGates(cfg.profile, "spec", gateVars(state, item, cfg), cfg, state, item);
