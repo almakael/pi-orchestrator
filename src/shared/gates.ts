@@ -113,10 +113,12 @@ const tsConformance: ShellGate = {
 };
 
 const GATES: Record<Profile, Partial<Record<"spec" | "proof" | "antiTamper" | "postMerge", ShellGate[]>>> = {
-  "lean-proof": { spec: [specBuild, probeNotTrivial, specTypecheck], proof: [proofTypecheck, lintGate], antiTamper: [fullBuild], postMerge: [fullBuild, anchorsRun] },
+  // Anchors are written by the spec stage, so they are typechecked there: a broken anchors file
+  // that only fails after the merge has already polluted main.
+  "lean-proof": { spec: [specBuild, probeNotTrivial, specTypecheck, anchorsRun], proof: [proofTypecheck, lintGate], antiTamper: [fullBuild], postMerge: [fullBuild, anchorsRun] },
   // Research: Mathlib and Physlib bring their own style, so formatting is not a criterion here.
   // Every correctness gate stays identical to lean-proof; only the cosmetic one is dropped.
-  "lean-research": { spec: [specBuild, probeNotTrivial, specTypecheck], proof: [proofTypecheck], antiTamper: [fullBuild], postMerge: [fullBuild, anchorsRun] },
+  "lean-research": { spec: [specBuild, probeNotTrivial, specTypecheck, anchorsRun], proof: [proofTypecheck], antiTamper: [fullBuild], postMerge: [fullBuild, anchorsRun] },
   equivalence: { proof: [proofTypecheck], antiTamper: [fullBuild], postMerge: [fullBuild] },
   "ts-code": { proof: [tsTypecheck, tsConformance], antiTamper: [tsTest], postMerge: [tsTypecheck, tsTest, tsConformance] },
 };

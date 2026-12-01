@@ -1,6 +1,13 @@
 import { describe, expect, it } from "vitest";
 import { DEFAULT_CONFIG, parseConfig } from "../src/shared/config.js";
 
+describe("defaults that guard honesty", () => {
+  it("refuses native_decide and keeps the axiom list to the three standard ones", () => {
+    expect(DEFAULT_CONFIG.allowNativeDecide).toBe(false);
+    expect(DEFAULT_CONFIG.axioms).toEqual(["propext", "Classical.choice", "Quot.sound"]);
+  });
+});
+
 describe("parseConfig", () => {
   it("accepts an empty object and returns defaults", () => {
     const out = parseConfig({});

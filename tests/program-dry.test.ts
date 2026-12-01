@@ -34,9 +34,27 @@ interface World {
   wrongTheorem: boolean;
   /** Axioms the stub audit reports. */
   auditAxioms: string;
+  /** Every report the program produced, in order. */
+  reports: string[];
 }
 
 const STATE_PATH = "/repo/.pi/pipe/runs/r-1/state.json";
+
+const stateOf = (w: World): RunState => JSON.parse(w.files.get(STATE_PATH)!) as RunState;
+
+/** Start the run and tick until the pipeline stops asking for another tick. */
+async function settle(code: string, w: World, max = 12): Promise<string[]> {
+  const statuses: string[] = [];
+  let action = "start";
+  for (let i = 0; i < max; i++) {
+    const out = await run(code, w, action);
+    action = "tick";
+    w.state = stateOf(w);
+    statuses.push(w.state.items[0]?.status ?? "none");
+    if (!out.nextTick) break;
+  }
+  return statuses;
+}
 
 function world(over: Partial<World> = {}): World {
   const state: RunState = {
@@ -90,6 +108,7 @@ function world(over: Partial<World> = {}): World {
     cheat: "",
     wrongTheorem: false,
     auditAxioms: "propext, Classical.choice, Quot.sound",
+    reports: [],
     ...over,
   };
 }
@@ -179,12 +198,14 @@ async function run(code: string, w: World, action = "start", answer?: { id: stri
   const extensions = {};
   const context = vm.createContext({ input, pi, agents, jev, extensions, console });
   const wrapped = "(async () => {" + code + "\n})()";
-  return (await vm.runInContext(wrapped, context)) as { status: string; report: string; nextTick: boolean; questions: unknown[] };
+  const out = (await vm.runInContext(wrapped, context)) as { status: string; report: string; nextTick: boolean; questions: unknown[] };
+  w.reports.push(out.report);
+  return out;
 }
 
 const tick = async (code: string, w: World, action = "tick") => {
   const out = await run(code, w, action);
-  w.state = JSON.parse(w.files.get(STATE_PATH)!) as RunState;
+  w.state = stateOf(w);
   return out;
 };
 
@@ -192,17 +213,8 @@ describe("pipeline program", () => {
   it("goes from a requirement to a merged item with no model decisions in code", async () => {
     const code = await bundle();
     const w = world();
-    const seen: string[] = [];
-    const reports: string[] = [];
-    let action = "start";
-    for (let i = 0; i < 12; i++) {
-      const out = await run(code, w, action);
-      reports.push(out.report);
-      action = "tick";
-      w.state = JSON.parse(w.files.get(STATE_PATH)!) as RunState;
-      seen.push(w.state.items[0]?.status ?? "none");
-      if (!out.nextTick) break;
-    }
+    const seen = await settle(code, w);
+    const reports = w.reports;
     expect(seen.at(-1)).toBe("done");
     expect(seen).toContain("proof");
     expect(seen).toContain("merge");
@@ -229,7 +241,7 @@ describe("pipeline program", () => {
       for (let i = 0; i < 12; i++) {
         const out = await run(code, w, action);
         action = "tick";
-        w.state = JSON.parse(w.files.get(STATE_PATH)!) as RunState;
+        w.state = stateOf(w);
         const item = w.state.items[0];
         seen.push((item?.status ?? "none") + ":" + String(item?.attempts.proof));
         if (!out.nextTick) break;
@@ -242,13 +254,7 @@ describe("pipeline program", () => {
   it("waits out a concurrent merge instead of calling it a conflict", async () => {
     const code = await bundle();
     const w = world({ mergeLocked: 2 });
-    let action = "start";
-    for (let i = 0; i < 12; i++) {
-      const out = await run(code, w, action);
-      action = "tick";
-      w.state = JSON.parse(w.files.get(STATE_PATH)!) as RunState;
-      if (!out.nextTick) break;
-    }
+    await settle(code, w);
     expect(w.state.items[0]!.status).toBe("done");
     expect(w.commands.filter((c) => c.includes("merge --no-ff")).length).toBe(3);
   });
@@ -256,14 +262,7 @@ describe("pipeline program", () => {
   it("names the files a real merge conflict is about", async () => {
     const code = await bundle();
     const w = world({ mergeConflict: "Demo/Basic.lean" });
-    let action = "start";
-    let out = await run(code, w, action);
-    action = "tick";
-    w.state = JSON.parse(w.files.get(STATE_PATH)!) as RunState;
-    for (let i = 0; i < 12 && out.nextTick; i++) {
-      out = await run(code, w, action);
-      w.state = JSON.parse(w.files.get(STATE_PATH)!) as RunState;
-    }
+    await settle(code, w);
     expect(w.state.items[0]!.status).toBe("escalated");
     expect(w.state.items[0]!.blockedBy.join(" ")).toContain("Demo/Basic.lean");
   });
@@ -271,13 +270,7 @@ describe("pipeline program", () => {
   it("waits out a locked mirror instead of failing the gate", async () => {
     const code = await bundle();
     const w = world({ pushLocked: 2 });
-    let action = "start";
-    for (let i = 0; i < 12; i++) {
-      const out = await run(code, w, action);
-      action = "tick";
-      w.state = JSON.parse(w.files.get(STATE_PATH)!) as RunState;
-      if (!out.nextTick) break;
-    }
+    await settle(code, w);
     expect(w.state.items[0]!.status).toBe("done");
     expect(w.commands.filter((c) => c.includes("push --force")).length).toBeGreaterThanOrEqual(3);
   });
@@ -286,11 +279,11 @@ describe("pipeline program", () => {
     const code = await bundle();
     const w = world({ planItems: ["t1", "t2"], concurrency: 2 });
     await run(code, w, "start");
-    w.state = JSON.parse(w.files.get(STATE_PATH)!) as RunState;
+    w.state = stateOf(w);
     expect(w.state.items.map((i) => i.id)).toEqual(["t1", "t2"]);
 
     const out = await run(code, w, "tick");
-    w.state = JSON.parse(w.files.get(STATE_PATH)!) as RunState;
+    w.state = stateOf(w);
     // Both items moved in one tick, and the report lists them in plan order.
     // Both items moved in one tick, and the report lists them in plan order.
     expect(w.state.items.map((i) => i.status)).toEqual(["specReview", "specReview"]);
@@ -301,9 +294,9 @@ describe("pipeline program", () => {
     const code = await bundle();
     const w = world({ planItems: ["t1", "t2"], concurrency: 1 });
     await run(code, w, "start");
-    w.state = JSON.parse(w.files.get(STATE_PATH)!) as RunState;
+    w.state = stateOf(w);
     await run(code, w, "tick");
-    w.state = JSON.parse(w.files.get(STATE_PATH)!) as RunState;
+    w.state = stateOf(w);
     expect(w.state.items.map((i) => i.status)).toEqual(["specReview", "spec"]);
   });
 
@@ -311,7 +304,7 @@ describe("pipeline program", () => {
     const code = await bundle();
     const w = world({ trivialProbe: true });
     let out = await run(code, w, "start");
-    w.state = JSON.parse(w.files.get(STATE_PATH)!) as RunState;
+    w.state = stateOf(w);
     for (let i = 0; i < 6 && out.nextTick; i++) out = await tick(code, w);
     expect(w.state.items[0]!.status).toBe("escalated");
   });
@@ -322,7 +315,7 @@ describe("pipeline program", () => {
     const out = await run(code, w, "start");
     expect(out.nextTick).toBe(true);
     await tick(code, w);
-    w.state = JSON.parse(w.files.get(STATE_PATH)!) as RunState;
+    w.state = stateOf(w);
     const item = w.state.items[0]!;
     expect(item.status).toBe("specReview");
     expect(item.gates["probe_declared"]!.verdict).toBe("green");
@@ -333,10 +326,7 @@ describe("pipeline program", () => {
   it("refuses an axiom the prover smuggled into its own file", async () => {
     const code = await bundle();
     const w = world({ cheat: "axiom cheat_axiom : False" });
-    let out = await run(code, w, "start");
-    w.state = JSON.parse(w.files.get(STATE_PATH)!) as RunState;
-    for (let i = 0; i < 8 && out.nextTick; i++) out = await tick(code, w);
-    w.state = JSON.parse(w.files.get(STATE_PATH)!) as RunState;
+    await settle(code, w);
     expect(w.state.items[0]!.lastFailure).toContain("no_tamper");
     expect(w.state.merge.mergedInto).toBe(null);
   });
@@ -344,10 +334,7 @@ describe("pipeline program", () => {
   it("refuses a proof that closes a different statement", async () => {
     const code = await bundle();
     const w = world({ wrongTheorem: true });
-    let out = await run(code, w, "start");
-    w.state = JSON.parse(w.files.get(STATE_PATH)!) as RunState;
-    for (let i = 0; i < 8 && out.nextTick; i++) out = await tick(code, w);
-    w.state = JSON.parse(w.files.get(STATE_PATH)!) as RunState;
+    await settle(code, w);
     expect(w.state.items[0]!.lastFailure).toContain("statements_proven");
     expect(w.state.merge.mergedInto).toBe(null);
     expect(w.state.merge.mergedInto).toBe(null);
@@ -356,10 +343,7 @@ describe("pipeline program", () => {
   it("refuses an audit that reports an axiom outside the allowlist", async () => {
     const code = await bundle();
     const w = world({ auditAxioms: "propext, Mystery.assumption" });
-    let out = await run(code, w, "start");
-    w.state = JSON.parse(w.files.get(STATE_PATH)!) as RunState;
-    for (let i = 0; i < 8 && out.nextTick; i++) out = await tick(code, w);
-    w.state = JSON.parse(w.files.get(STATE_PATH)!) as RunState;
+    await settle(code, w);
     expect(w.state.items[0]!.lastFailure).toContain("axioms");
     expect(w.state.merge.mergedInto).toBe(null);
   });
@@ -368,10 +352,7 @@ describe("pipeline program", () => {
     const code = await bundle();
     const w = world({ extraSpecFile: true });
     w.files.set("/repo/.pi/pipe/work/r-1/t1/Spec/t1.Helper.lean", "def helperValue : Nat := 2\n");
-    let out = await run(code, w, "start");
-    w.state = JSON.parse(w.files.get(STATE_PATH)!) as RunState;
-    for (let i = 0; i < 8 && out.nextTick; i++) out = await tick(code, w);
-    w.state = JSON.parse(w.files.get(STATE_PATH)!) as RunState;
+    await settle(code, w);
     const gates = w.state.items[0]!.gates;
     expect(gates["spec_unchanged"]?.verdict ?? "green").toBe("green");
     expect(["proof", "antiTamper", "codeReview", "merge", "postMerge", "done"]).toContain(w.state.items[0]!.status);
@@ -381,7 +362,7 @@ describe("pipeline program", () => {
     const code = await bundle();
     const w = world({ trivialProbe: true });
     let out = await run(code, w, "start");
-    w.state = JSON.parse(w.files.get(STATE_PATH)!) as RunState;
+    w.state = stateOf(w);
     for (let i = 0; i < 6 && out.nextTick; i++) out = await tick(code, w);
     const escalated = w.state.items[0]!;
     expect(escalated.status).toBe("escalated");
@@ -390,7 +371,7 @@ describe("pipeline program", () => {
     // A human explains what to do; the same item gets a fresh budget and carries the hint.
     w.trivialProbe = false;
     out = await run(code, w, "retry", undefined, { item: "t1", hint: "use a real theorem" });
-    w.state = JSON.parse(w.files.get(STATE_PATH)!) as RunState;
+    w.state = stateOf(w);
     const item = w.state.items[0]!;
     expect(item.status).toBe("specReview");
     expect(item.failedAt).toBeUndefined();
@@ -402,7 +383,7 @@ describe("pipeline program", () => {
     const code = await bundle();
     const w = world({ tamper: true });
     let out = await run(code, w, "start");
-    w.state = JSON.parse(w.files.get(STATE_PATH)!) as RunState;
+    w.state = stateOf(w);
     for (let i = 0; i < 6 && out.nextTick; i++) out = await tick(code, w);
     const gates = w.state.items[0]!.gates;
     expect(Object.values(gates).some((g) => g.name === "spec_unchanged" && g.verdict === "red" || g.name === "spec_restored")).toBe(true);

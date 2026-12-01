@@ -33,8 +33,10 @@ Write, inside the current worktree:
      #guard <closed expression> = <expected>
      example : <small concrete claim> := by decide
    At most 5 anchors. Only anchors that would fail if the definitions were wrong.
-4. A check file at the project root named `Check<Item>.lean` (unique to this item, so two items never
-   write one file) with one `#print axioms <theorem>` line per theorem.
+4. Nothing else. The check file belongs to the prover: a file you write outside the three above is
+   reverted, and the item reports it.
+5. Anchors are commands, not declarations: a `/-- doc comment -/` in front of a `#guard` makes Lean
+   expect a declaration and the file stops compiling. Put a plain `--` comment there instead.
 
 Rules:
 - No new `axiom`, no `native_decide`, no `set_option` that changes trust.
