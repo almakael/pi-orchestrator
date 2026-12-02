@@ -81,6 +81,12 @@ export async function event(runDir: string, payload: Record<string, unknown>): P
   await sh("cat >> " + q(runDir + "/events.ndjson") + " <<'PIPE_EOF'\n" + line + "PIPE_EOF", 15_000);
 }
 
+/** One line per agent call, kept when a run misbehaves: the model's own words and what git saw. */
+export async function logAgent(runDir: string, stage: string, item: Item, result: unknown, extra: Record<string, unknown>): Promise<void> {
+  const line = JSON.stringify({ at: Date.now(), stage, item: item.id, extra, result: String(JSON.stringify(result)).slice(0, 20_000) }) + "\n";
+  await sh("mkdir -p " + q(runDir + "/logs") + " && cat >> " + q(runDir + "/logs/agents.ndjson") + " <<'PIPE_EOF'\n" + line + "PIPE_EOF", 15_000);
+}
+
 export async function ensureWorktree(state: RunState, item: Item): Promise<{ ok: boolean; detail: string }> {
   const dir = worktree(state, item);
   const probe = await sh("test -d " + q(dir) + " && echo present", 15_000);
