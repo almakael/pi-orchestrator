@@ -69,7 +69,9 @@ export const DEFAULT_CONFIG: Config = {
   // spec = spec + probe + anchors + one helper; proof = module + check file + aggregator + one helper.
   fileBudget: { spec: 4, proof: 4 },
   keepWorktrees: false,
-  hypothesis: { enabled: false },
+  // On by default: the scout never blocks the item (bad anchors are dropped, the text still guides),
+  // and on discovery tasks it is the only stage that can invent the statement.
+  hypothesis: { enabled: true },
   // native_decide is honest but weaker: the kernel trusts compiled code instead of re-checking it.
   allowNativeDecide: false,
   agentExtensions: ["donsetch"],

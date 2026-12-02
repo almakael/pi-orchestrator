@@ -6,6 +6,7 @@ describe("defaults that guard honesty", () => {
     expect(DEFAULT_CONFIG.allowNativeDecide).toBe(false);
     expect(DEFAULT_CONFIG.fileBudget).toEqual({ spec: 4, proof: 4 });
     expect(DEFAULT_CONFIG.keepWorktrees).toBe(false);
+    expect(DEFAULT_CONFIG.hypothesis.enabled).toBe(true);
     expect(DEFAULT_CONFIG.axioms).toEqual(["propext", "Classical.choice", "Quot.sound"]);
   });
 });
