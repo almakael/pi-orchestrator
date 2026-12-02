@@ -1,13 +1,60 @@
 // One stage of one item. Every function here is pure dispatch: state in, state out, no scheduler.
 import type { Config } from "../../shared/config.js";
 import type { GateResult, Item, RunState, TickOutput } from "../../shared/types.js";
-import { agentDown, allDone, answerQuestion, assumed, relativePath, absorbQuestions, branchOf, checkAxioms, checkProbes, changeVerdict, changed, commit, digest, event, extractTheorems, findAxioms, findSorry, gateVars, hardRed, isLocalLean, layout, loadConfig, loadState, modified, move, openQuestions, overlaps, parseStatus, prompt, promptBody, q, readText, readyBatch, record, remote, remoteDir, repairClaims, reportLine, retryItem, rewritten, runGate, saveState, scanProof, selftest, sh, slug, specVerdict, stageGates, START, SLACK_MS, stepItem, tail, theoremNames, wireSpec, worktree, writeText } from "../runtime.js";
+import { agentDown, allDone, answerQuestion, assumed, logAgent, relativePath, absorbQuestions, branchOf, checkAxioms, checkProbes, changeVerdict, changed, commit, digest, event, extractTheorems, findAxioms, findSorry, gateVars, hardRed, isLocalLean, layout, loadConfig, loadState, modified, move, openQuestions, overlaps, parseStatus, prompt, promptBody, q, readText, readyBatch, record, remote, remoteDir, repairClaims, reportLine, retryItem, rewritten, runGate, saveState, scanProof, selftest, sh, slug, specVerdict, stageGates, START, SLACK_MS, stepItem, tail, theoremNames, wireSpec, worktree, writeText } from "../runtime.js";
+
+interface Brief { hypothesis: string; anchors: string[] }
+
+/**
+ * The numeric scout: shell in a scratch directory, no write access to the repo, and only anchors as
+ * its output. A number the kernel cannot re-check is not evidence, so anchors are the whole contract.
+ */
+async function scout(state: RunState, cfg: Config, home: string, item: Item): Promise<Brief | null> {
+  const scratch = state.repo + "/.pi/pipe/runs/" + state.run + "/scratch/" + slug(item.id);
+  await sh("mkdir -p " + q(scratch), 15_000);
+  const tpl = await prompt(home, "hypothesis");
+  const result = await agents.run({
+    task: promptBody(tpl, { requirement: state.requirement, item: item.title }),
+    name: "hypothesis-" + item.id,
+    model: cfg.model.spec,
+    tools: ["read", "write", "edit", "bash", "ls", "grep", "find"],
+    writableRoots: [scratch],
+    shell: "unconfined",
+    cwd: scratch,
+    timeoutMs: Math.min(cfg.agentTimeoutMs, 5 * 60 * 1000),
+    schema: {
+      type: "object",
+      required: ["hypothesis", "anchors"],
+      additionalProperties: false,
+      properties: {
+        hypothesis: { type: "string" },
+        anchors: { type: "array", maxItems: 5, items: { type: "string" } },
+      },
+    },
+  });
+  await logAgent(state.repo + "/.pi/pipe/runs/" + state.run, "hypothesis", item, result, { scratch });
+  const value = result.value as { hypothesis?: string; anchors?: string[] } | undefined;
+  if (result.status !== "completed" || !value?.hypothesis) return null;
+  return { hypothesis: value.hypothesis, anchors: (value.anchors ?? []).map((a) => a.trim()).filter(Boolean) };
+}
 
 /** spec stage. */
 export async function stageSpec(state: RunState, cfg: Config, home: string, item: Item): Promise<TickOutput> {
+  // A numeric scout runs first and leaves anchors the spec must carry; it never writes to the repo.
+  let anchorsRequired: string[] = [];
+  if (cfg.hypothesis.enabled && !item.digests.hypothesis) {
+    const brief = await scout(state, cfg, home, item);
+    if (brief !== null) {
+      item.digests.hypothesis = brief.hypothesis.slice(0, 500);
+      item.digests.hypothesisAnchors = JSON.stringify(brief.anchors);
+      anchorsRequired = brief.anchors;
+    }
+  } else if (cfg.hypothesis.enabled && item.digests.hypothesisAnchors) {
+    anchorsRequired = JSON.parse(item.digests.hypothesisAnchors) as string[];
+  }
   const tpl = await prompt(home, "spec");
   const result = await agents.run({
-    task: promptBody(tpl, { requirement: state.requirement, item: item.title, files: item.files.join(", "), category: cfg.profile, hint: item.hint ?? "", failure: item.lastFailure ?? "" }),
+    task: promptBody(tpl, { requirement: state.requirement, item: item.title, files: item.files.join(", "), category: cfg.profile, hint: item.hint ?? "", failure: item.lastFailure ?? "", hypothesis: anchorsRequired.length > 0 ? "Hypothesis: " + item.digests.hypothesis + "\nAnchors that must appear verbatim in the anchors file:\n" + anchorsRequired.map((a) => "  " + a).join("\n") : "none" }),
     name: "spec-" + item.id,
     model: cfg.model.spec,
     // No shell: a spec stage that can run `lake build` stalls a Mathlib project for minutes. The ban
@@ -75,6 +122,11 @@ export async function stageSpec(state: RunState, cfg: Config, home: string, item
   await wireSpec(worktree(state, item), specLayout.spec.map((f) => f.replace(/\.lean$/, "").replace(/\//g, ".")));
   const specSource = (await Promise.all(specFiles.map((f) => readText(worktreeDir + "/" + f).catch(() => "")))).join("\n");
   const probeSource = await readText(worktreeDir + "/" + probeFile).catch(() => "");
+  const anchorsSource = await readText(worktreeDir + "/" + anchorsFile).catch(() => "");
+  // The scout's anchors are the only part of its work that survives: a number that is not in the
+  // anchors file was never checked, and an unverified number is exactly what this pipeline refuses.
+  const flat = anchorsSource.replace(/\s+/g, " ");
+  const missingAnchors = anchorsRequired.filter((a) => !flat.includes(a.replace(/\s+/g, " ")));
   const theorems = extractTheorems(specSource);
   const pure: GateResult[] = [
     { name: "statements_present", risk: "hard", verdict: theorems.length > 0 ? "green" : "red", detail: theorems.length + " statement(s)" },
@@ -86,6 +138,7 @@ export async function stageSpec(state: RunState, cfg: Config, home: string, item
     // Soft: the files were reverted above, so this is a note about the agent, not a blocker.
     { name: "files_owned", risk: "soft", verdict: strays.length === 0 ? "green" : "red", detail: strays.join(", ") },
     { name: "files_budget", risk: "hard", verdict: item.files.length <= cfg.fileBudget.spec ? "green" : "red", detail: item.files.length + " file(s), budget " + cfg.fileBudget.spec },
+    { name: "hypothesis_anchors", risk: "hard", verdict: missingAnchors.length === 0 ? "green" : "red", detail: missingAnchors.length === 0 ? anchorsRequired.length + " anchor(s)" : "missing: " + missingAnchors.slice(0, 2).join(" | ") },
     { name: "adds_only", risk: "hard", verdict: inPlace.length === 0 ? "green" : "red", detail: inPlace.join(", ") },
   ];
   const shell = await stageGates(cfg.profile, "spec", gateVars(state, item, cfg), cfg, state, item);

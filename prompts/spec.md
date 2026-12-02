@@ -11,6 +11,10 @@ Human hint (may be empty, follow it if it does not conflict with the requirement
 Previous failure, if any:
 {{ failure }}
 
+Numeric brief, if any (a scout computed these numbers in a scratch directory; every anchor below must
+appear in your anchors file, verbatim, because the kernel re-checks it):
+{{ hypothesis }}
+
 The Lean project already exists in this worktree: `lakefile.toml`, `lean-toolchain` and the modules under
 `Demo/` are given. Do not create, replace or edit them, and do not add new dependencies. Your work is exactly
 `Spec/` plus `Check.lean` at the root.

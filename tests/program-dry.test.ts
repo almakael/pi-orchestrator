@@ -42,6 +42,10 @@ interface World {
   extraProofFiles: number;
   /** The first N spec calls die on the network. */
   specTimeouts: number;
+  /** Run the numeric scout before the spec. */
+  hypothesis: boolean;
+  /** The spec ignores the scout's anchors. */
+  dropsAnchors: boolean;
 }
 
 const STATE_PATH = "/repo/.pi/pipe/runs/r-1/state.json";
@@ -80,7 +84,7 @@ function world(over: Partial<World> = {}): World {
   };
   return {
     files: new Map([
-      ["/repo/.pi/pipe/config.json", JSON.stringify({ concurrency: over.concurrency ?? 1, tickBudgetMs: 600000, agentTimeoutMs: 300000 })],
+      ["/repo/.pi/pipe/config.json", JSON.stringify({ concurrency: over.concurrency ?? 1, tickBudgetMs: 600000, agentTimeoutMs: 300000, hypothesis: { enabled: over.hypothesis ?? false } })],
       [STATE_PATH, JSON.stringify(state)],
       ...readdirSync(new URL("../prompts/", import.meta.url)).map((name): [string, string] => [
         "/pkg/prompts/" + name,
@@ -91,7 +95,7 @@ function world(over: Partial<World> = {}): World {
         return [
           [base + "/Spec/" + id + ".lean", "theorem add_zero_" + id + " : (0 : Nat) + 2 = 2 := by sorry\n"],
           [base + "/Spec/" + id + ".Probe.lean", "theorem add_zero_" + id + " : (0 : Nat) + 2 = 2 := by simp\n"],
-          [base + "/Spec/" + id + ".Anchors.lean", "#guard (0 + 2) = 2\n"],
+          [base + "/Spec/" + id + ".Anchors.lean", over.dropsAnchors ? "#guard True\n" : "#guard (0 + 2) = 2\n"],
           [base + "/Check-" + id + ".lean", "#print axioms add_zero_" + id + "\n"],
           [base + "/Proo/" + id + ".lean", "theorem " + (over.wrongTheorem ? "something_else_" + id : "add_zero_" + id) + " : (0 : Nat) + 2 = 2 := by simp\n" + (over.cheat ? "\n" + over.cheat + "\n" : "")],
         ];
@@ -118,6 +122,8 @@ function world(over: Partial<World> = {}): World {
     absoluteSpecPaths: false,
     extraProofFiles: 0,
     specTimeouts: 0,
+    hypothesis: false,
+    dropsAnchors: false,
     ...over,
   };
 }
@@ -205,6 +211,7 @@ async function run(code: string, w: World, action = "start", answer?: { id: stri
         const at = (f: string) => (w.absoluteSpecPaths ? "/repo/.pi/pipe/work/r-1/" + id + "/" + f : f);
         return { id: "a2", status: "completed", value: { specFiles: [at("Spec/" + id + ".lean")], probeFile: at("Spec/" + id + ".Probe.lean"), anchorsFile: at("Spec/" + id + ".Anchors.lean") } };
       }
+      if (req.name?.startsWith("hypothesis-")) return { id: "a6", status: "completed", value: { hypothesis: "the sum is two", anchors: ["#guard (0 + 2) = 2"] } };
       if (req.name?.startsWith("review-spec-")) return { id: "a4", status: "completed", value: { verdict: "accept", note: "faithful" } };
       if (req.name?.startsWith("review-code-")) return { id: "a5", status: "completed", value: { outOfScope: false, weakened: false } };
       return { id: "a3", status: "completed", text: "proved" };
@@ -350,6 +357,19 @@ describe("pipeline program", () => {
     expect(w.state.items[0]!.status).toBe("done");
     expect(w.state.items[0]!.attempts.spec).toBe(0);
     expect(w.state.items[0]!.transportRetries).toBe(0);
+  });
+
+  it("carries the scout's anchors into the spec, and refuses a spec that drops them", async () => {
+    const code = await bundle();
+    const kept = world({ hypothesis: true });
+    await settle(code, kept);
+    expect(kept.state.items[0]!.gates["hypothesis_anchors"]!.verdict).toBe("green");
+    expect(kept.state.items[0]!.status).toBe("done");
+
+    const dropped = world({ hypothesis: true, dropsAnchors: true });
+    await settle(code, dropped);
+    expect(dropped.state.items[0]!.gates["hypothesis_anchors"]!.verdict).toBe("red");
+    expect(dropped.state.merge.mergedInto).toBe(null);
   });
 
   it("refuses a prover that scatters a folder of experiments", async () => {

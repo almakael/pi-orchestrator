@@ -35,6 +35,8 @@ export interface Config {
   fileBudget: { spec: number; proof: number };
   /** Keep finished worktrees on disk for inspection instead of collecting them. */
   keepWorktrees: boolean;
+  /** A numeric experiment before the spec: numbers arrive as Lean anchors the kernel re-checks. */
+  hypothesis: { enabled: boolean };
   /** 'native_decide' trusts the compiler through Lean.ofReduceBool. Off unless a project asks. */
   allowNativeDecide: boolean;
   /** Extra extensions granted to research agents (e.g. donsetch). */
@@ -67,6 +69,7 @@ export const DEFAULT_CONFIG: Config = {
   // spec = spec + probe + anchors + one helper; proof = module + check file + aggregator + one helper.
   fileBudget: { spec: 4, proof: 4 },
   keepWorktrees: false,
+  hypothesis: { enabled: false },
   // native_decide is honest but weaker: the kernel trusts compiled code instead of re-checking it.
   allowNativeDecide: false,
   agentExtensions: ["donsetch"],
@@ -171,6 +174,13 @@ export function parseConfig(raw: unknown): { ok: true; config: Config } | { ok: 
       return { ok: false, error: "config.fileBudget: expected { spec, proof } in 1..20" };
     }
     c.fileBudget = { spec, proof };
+  }
+  if (r.hypothesis !== undefined) {
+    const v = r.hypothesis as Record<string, unknown>;
+    if (typeof v !== "object" || v === null || typeof v.enabled !== "boolean") {
+      return { ok: false, error: "config.hypothesis: expected { enabled: boolean }" };
+    }
+    c.hypothesis = { enabled: v.enabled };
   }
   if (r.keepWorktrees !== undefined) {
     if (typeof r.keepWorktrees !== "boolean") return { ok: false, error: "config.keepWorktrees: expected a boolean" };
