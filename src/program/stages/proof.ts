@@ -1,7 +1,7 @@
 // One stage of one item. Every function here is pure dispatch: state in, state out, no scheduler.
 import type { Config } from "../../shared/config.js";
 import type { GateResult, Item, RunState, TickOutput } from "../../shared/types.js";
-import { allDone, answerQuestion, assumed, logAgent, absorbQuestions, branchOf, checkAxioms, checkProbes, changeVerdict, changed, commit, digest, event, extractTheorems, findAxioms, findSorry, gateVars, hardRed, isLocalLean, layout, loadConfig, loadState, modified, move, openQuestions, overlaps, parseStatus, prompt, promptBody, q, readText, readyBatch, record, remote, remoteDir, repairClaims, reportLine, retryItem, rewritten, runGate, saveState, scanProof, selftest, sh, slug, specVerdict, stageGates, START, SLACK_MS, stepItem, tail, theoremNames, wireSpec, worktree, writeText } from "../runtime.js";
+import { agentDown, allDone, answerQuestion, assumed, logAgent, absorbQuestions, branchOf, checkAxioms, checkProbes, changeVerdict, changed, commit, digest, event, extractTheorems, findAxioms, findSorry, gateVars, hardRed, isLocalLean, layout, loadConfig, loadState, modified, move, openQuestions, overlaps, parseStatus, prompt, promptBody, q, readText, readyBatch, record, remote, remoteDir, repairClaims, reportLine, retryItem, rewritten, runGate, saveState, scanProof, selftest, sh, slug, specVerdict, stageGates, START, SLACK_MS, stepItem, tail, theoremNames, wireSpec, worktree, writeText } from "../runtime.js";
 
 /** proof stage. */
 export async function stageProof(state: RunState, cfg: Config, home: string, item: Item): Promise<TickOutput> {
@@ -18,9 +18,12 @@ export async function stageProof(state: RunState, cfg: Config, home: string, ite
     timeoutMs: cfg.agentTimeoutMs,
   });
   if (result.status !== "completed") {
+    const down = agentDown(state, item, "proof", String(result.error ?? result.status));
+    if (!down.charge) return { status: "progress", report: reportLine(state, item, down.error), questions: [], nextTick: true };
     move(state, item, "fail", "prover failed: " + (result.error ?? result.status));
     return { status: "progress", report: reportLine(state, item, "prover failed"), questions: openQuestions(state), nextTick: item.status !== "escalated" };
   }
+  item.transportRetries = 0;
   const written = await changed(state, item);
   // A prover that reports success but leaves nothing behind is the one flake we could not explain;
   // the log keeps its own words next to what git saw on the same tick.

@@ -1,7 +1,7 @@
 // One stage of one item. Every function here is pure dispatch: state in, state out, no scheduler.
 import type { Config } from "../../shared/config.js";
 import type { GateResult, Item, RunState, TickOutput } from "../../shared/types.js";
-import { allDone, answerQuestion, assumed, relativePath, absorbQuestions, branchOf, checkAxioms, checkProbes, changeVerdict, changed, commit, digest, event, extractTheorems, findAxioms, findSorry, gateVars, hardRed, isLocalLean, layout, loadConfig, loadState, modified, move, openQuestions, overlaps, parseStatus, prompt, promptBody, q, readText, readyBatch, record, remote, remoteDir, repairClaims, reportLine, retryItem, rewritten, runGate, saveState, scanProof, selftest, sh, slug, specVerdict, stageGates, START, SLACK_MS, stepItem, tail, theoremNames, wireSpec, worktree, writeText } from "../runtime.js";
+import { agentDown, allDone, answerQuestion, assumed, relativePath, absorbQuestions, branchOf, checkAxioms, checkProbes, changeVerdict, changed, commit, digest, event, extractTheorems, findAxioms, findSorry, gateVars, hardRed, isLocalLean, layout, loadConfig, loadState, modified, move, openQuestions, overlaps, parseStatus, prompt, promptBody, q, readText, readyBatch, record, remote, remoteDir, repairClaims, reportLine, retryItem, rewritten, runGate, saveState, scanProof, selftest, sh, slug, specVerdict, stageGates, START, SLACK_MS, stepItem, tail, theoremNames, wireSpec, worktree, writeText } from "../runtime.js";
 
 /** spec stage. */
 export async function stageSpec(state: RunState, cfg: Config, home: string, item: Item): Promise<TickOutput> {
@@ -32,9 +32,12 @@ export async function stageSpec(state: RunState, cfg: Config, home: string, item
   });
   const value = result.value as { specFiles: string[]; probeFile: string; anchorsFile: string; questions?: string[]; assumptions?: string[] } | undefined;
   if (result.status !== "completed" || !value) {
+    const down = agentDown(state, item, "spec", String(result.error ?? result.status));
+    if (!down.charge) return { status: "progress", report: reportLine(state, item, down.error), questions: [], nextTick: true };
     move(state, item, "fail", "spec agent failed: " + (result.error ?? result.status));
     return { status: "progress", report: reportLine(state, item, "spec agent failed"), questions: openQuestions(state), nextTick: !("escalated" === item.status) };
   }
+  item.transportRetries = 0;
   // The declared probe and anchors belong to the item too: an unchanged file is invisible to
   // git status, and without this a re-run over an already merged spec loses its probe.
   // The model answers with paths; an absolute one is outside the worktree and would make every

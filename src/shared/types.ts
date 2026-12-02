@@ -36,6 +36,8 @@ export interface Item {
   digests: Record<string, string>;
   gates: Record<string, GateResult>;
   lastFailure: string | null;
+  /** Transport errors (a model API timeout) are retried without charging an attempt. */
+  transportRetries: number;
   /** Last thing the writing agent said, kept so an empty stage can be explained instead of guessed. */
   lastReply: string | null;
   /** The stage that ran out of attempts: a retry sends the item back there with a fresh budget. */

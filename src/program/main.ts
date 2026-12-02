@@ -7,7 +7,7 @@ import { allDone, answerQuestion, digest, layout, modified, openQuestions, overl
 import { specImports, withSpecGlobs } from "../shared/lakefile.js";
 import type { GateResult, Item, RunState, Stage, TickOutput } from "../shared/types.js";
 import {
-  START, SLACK_MS, q, sh, isLocalLean, remote, readText, writeText, slug, worktree, branchOf, remoteDir, loadConfig, loadState, saveState, event, ensureWorktree, syncRemote, runGate, gateVars, stageGates, hardRed, record, move, selftest, absorbQuestions, assumed, question, commit, changed, rewritten, wireSpec, prompt, promptBody, SPEC_VERDICTS, specVerdict, changeVerdict, nextPlan,
+  START, SLACK_MS, makeItem, q, sh, isLocalLean, remote, readText, writeText, slug, worktree, branchOf, remoteDir, loadConfig, loadState, saveState, event, ensureWorktree, syncRemote, runGate, gateVars, stageGates, hardRed, record, move, selftest, absorbQuestions, assumed, question, commit, changed, rewritten, wireSpec, prompt, promptBody, SPEC_VERDICTS, specVerdict, changeVerdict, nextPlan,
   setLimits,
 } from "./runtime.js";
 import { stageSpec, stageSpecReview } from "./stages/spec.js";
@@ -63,7 +63,7 @@ async function plan(state: RunState, cfg: Config, home: string): Promise<TickOut
     const id = raw.id.replace(/[^A-Za-z0-9_-]/g, "").slice(0, 24) || "t" + (state.items.length + 1);
     if (seen.has(id)) continue;
     seen.add(id);
-    state.items.push({ id, title: raw.title, files: raw.files, status: "spec", attempts: { spec: 0, specReview: 0, proof: 0, codeReview: 0 }, digests: {}, gates: {}, lastFailure: null, lastReply: null, blockedBy: [], assumptions: [] });
+    state.items.push({ ...makeItem(id, raw.title, raw.files), status: "spec" });
   }
   const first = state.items[0]!;
   first.assumptions = value.assumptions ?? [];

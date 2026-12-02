@@ -99,7 +99,7 @@ export function repairClaims<T extends Claim>(items: T[]): { items: T[]; notes: 
 }
 
 export function makeItem(id: string, title: string, files: string[]): Item {
-  return { id, title, files, status: "new", attempts: { spec: 0, specReview: 0, proof: 0, codeReview: 0 }, digests: {}, gates: {}, lastFailure: null, lastReply: null, blockedBy: [], assumptions: [] };
+  return { id, title, files, status: "new", attempts: { spec: 0, specReview: 0, proof: 0, codeReview: 0 }, digests: {}, gates: {}, lastFailure: null, transportRetries: 0, lastReply: null, blockedBy: [], assumptions: [] };
 }
 
 export function openQuestions(state: RunState) {
@@ -239,6 +239,11 @@ export function relativePath(worktree: string, file: string): string | null {
   if (clean.startsWith(root)) return clean.slice(root.length);
   if (clean.startsWith("/") || /^[A-Za-z]:[\\/]/.test(clean)) return null;
   return clean;
+}
+
+/** A model call that never produced an answer: the network, not the model, said no. */
+export function transportError(error: string): boolean {
+  return /timed out|timeout|ECONNREFUSED|ECONNRESET|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|fetch failed|socket hang up|connect timeout/i.test(error);
 }
 
 export function nextPlan(state: RunState): string {

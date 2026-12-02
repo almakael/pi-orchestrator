@@ -1,8 +1,9 @@
 // The pipeline tick. Deterministic control flow; models only inside the four roles.
 import { parseConfig, type Config } from "../shared/config.js";
+import { transportError } from "../shared/state-core.js";
 import { judgeProbe, judgeShell, shellGates, tail, type GateVars, type ShellGate } from "../shared/gates.js";
 // Stages import one facade: whatever the runtime does not own itself, it re-exports.
-export { allDone, answerQuestion, digest, layout, modified, nextPlan, openQuestions, overlaps, parseStatus, readyBatch, relativePath, repairClaims, reportLine, retryItem, stepItem } from "../shared/state-core.js";
+export { allDone, answerQuestion, digest, layout, makeItem, modified, nextPlan, openQuestions, overlaps, parseStatus, readyBatch, relativePath, repairClaims, reportLine, retryItem, stepItem, transportError } from "../shared/state-core.js";
 export { checkAxioms, checkProbes, extractTheorems, findAxioms, findSorry, theoremNames } from "../shared/leanstmt.js";
 export { tail } from "../shared/gates.js";
 export { scanProof } from "../shared/tamper.js";
@@ -79,6 +80,16 @@ export async function saveState(runDir: string, state: RunState): Promise<void> 
 export async function event(runDir: string, payload: Record<string, unknown>): Promise<void> {
   const line = JSON.stringify({ at: Date.now(), ...payload }) + "\n";
   await sh("cat >> " + q(runDir + "/events.ndjson") + " <<'PIPE_EOF'\n" + line + "PIPE_EOF", 15_000);
+}
+
+/**
+ * A stage that died on the network is not a failed attempt: the model never answered. Retry it,
+ * but only so many times, so a real outage still stops the item instead of spinning ticks.
+ */
+export function agentDown(state: RunState, item: Item, stage: string, error: string): { charge: boolean; error: string } {
+  if (!transportError(error)) return { charge: true, error };
+  item.transportRetries = (item.transportRetries ?? 0) + 1;
+  return { charge: item.transportRetries > 3, error: stage + ": " + error + " (transport, try " + item.transportRetries + ")" };
 }
 
 /** One line per agent call, kept when a run misbehaves: the model's own words and what git saw. */

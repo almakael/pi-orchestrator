@@ -40,6 +40,8 @@ interface World {
   absoluteSpecPaths: boolean;
   /** Extra modules the prover scatters around. */
   extraProofFiles: number;
+  /** The first N spec calls die on the network. */
+  specTimeouts: number;
 }
 
 const STATE_PATH = "/repo/.pi/pipe/runs/r-1/state.json";
@@ -115,6 +117,7 @@ function world(over: Partial<World> = {}): World {
     reports: [],
     absoluteSpecPaths: false,
     extraProofFiles: 0,
+    specTimeouts: 0,
     ...over,
   };
 }
@@ -195,6 +198,10 @@ async function run(code: string, w: World, action = "start", answer?: { id: stri
       if (req.name === "plan") return { id: "a1", status: "completed", value: { items: w.planItems.map((id) => ({ id, title: "add two " + id, files: ["Spec/" + id + ".lean"] })) } };
       if (req.name?.startsWith("spec-")) {
         const id = req.name.slice("spec-".length);
+        if (w.specTimeouts > 0) {
+          w.specTimeouts -= 1;
+          return { id: "a2", status: "failed", error: "Request timed out.: Connect Timeout Error" };
+        }
         const at = (f: string) => (w.absoluteSpecPaths ? "/repo/.pi/pipe/work/r-1/" + id + "/" + f : f);
         return { id: "a2", status: "completed", value: { specFiles: [at("Spec/" + id + ".lean")], probeFile: at("Spec/" + id + ".Probe.lean"), anchorsFile: at("Spec/" + id + ".Anchors.lean") } };
       }
@@ -333,6 +340,16 @@ describe("pipeline program", () => {
     expect(item.gates["probe_declared"]!.verdict).toBe("green");
     expect(item.gates["adds_only"]!.verdict).toBe("green");
     expect(item.digests["probeFile"]).toBe("Spec/t1.Probe.lean");
+  });
+
+  it("does not charge an attempt when the model API times out", async () => {
+    const code = await bundle();
+    const w = world({ specTimeouts: 2 });
+    await settle(code, w, 16);
+    expect(w.state.items[0]!.lastFailure).toBe(null);
+    expect(w.state.items[0]!.status).toBe("done");
+    expect(w.state.items[0]!.attempts.spec).toBe(0);
+    expect(w.state.items[0]!.transportRetries).toBe(0);
   });
 
   it("refuses a prover that scatters a folder of experiments", async () => {
