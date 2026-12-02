@@ -40,7 +40,10 @@ async function scout(state: RunState, cfg: Config, home: string, item: Item): Pr
   const kept: string[] = [];
   for (const anchor of proposed) {
     const file = "PipeScout" + item.id.replace(/[^A-Za-z0-9]/g, "") + ".lean";
-    await writeText(worktree(state, item) + "/" + file, "import Mathlib\n\n" + anchor + "\n");
+    // The scout may pack several commands (and its own imports) into one anchor: imports must come
+    // first, so they are stripped and Mathlib is imported once for every check.
+    const body = anchor.split("\n").filter((l) => !/^\s*import\s/.test(l)).join("\n").trim();
+    await writeText(worktree(state, item) + "/" + file, "import Mathlib\n\n" + body + "\n");
     const out = await remote(cfg, "cd " + q(remoteDir(cfg, state, item)) + " && " + cfg.commands.checkFile + " " + q(file), 180_000);
     await sh("rm -f " + q(worktree(state, item) + "/" + file), 15_000);
     if (out.exitCode === 0) kept.push(anchor);
