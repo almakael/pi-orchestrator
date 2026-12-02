@@ -35,7 +35,18 @@ async function scout(state: RunState, cfg: Config, home: string, item: Item): Pr
   await logAgent(state.repo + "/.pi/pipe/runs/" + state.run, "hypothesis", item, result, { scratch });
   const value = result.value as { hypothesis?: string; anchors?: string[] } | undefined;
   if (result.status !== "completed" || !value?.hypothesis) return null;
-  return { hypothesis: value.hypothesis, anchors: (value.anchors ?? []).map((a) => a.trim()).filter(Boolean) };
+  const proposed = (value.anchors ?? []).map((a) => a.trim()).filter(Boolean);
+  // A scout writes anchors it has not compiled; only the ones the kernel accepts are imposed on the spec.
+  const kept: string[] = [];
+  for (const anchor of proposed) {
+    const file = "PipeScout" + item.id.replace(/[^A-Za-z0-9]/g, "") + ".lean";
+    await writeText(worktree(state, item) + "/" + file, "import Mathlib\n\n" + anchor + "\n");
+    const out = await remote(cfg, "cd " + q(remoteDir(cfg, state, item)) + " && " + cfg.commands.checkFile + " " + q(file), 180_000);
+    await sh("rm -f " + q(worktree(state, item) + "/" + file), 15_000);
+    if (out.exitCode === 0) kept.push(anchor);
+    else item.digests.droppedAnchors = (item.digests.droppedAnchors ?? "") + anchor + "\n";
+  }
+  return { hypothesis: value.hypothesis, anchors: kept };
 }
 
 /** spec stage. */
