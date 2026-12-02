@@ -63,6 +63,8 @@ export async function stagePostMerge(state: RunState, cfg: Config, home: string,
   if (!cfg.keepWorktrees) {
     await sh("git -C " + q(state.repo) + " worktree remove --force " + q(worktree(state, item)), 120_000);
     await sh("git -C " + q(state.repo) + " branch -D " + q(branchOf(state, item)), 60_000);
+    // The run's own directory is only a container; without this the parent shells pile up.
+    await sh("rmdir " + q(worktree(state, item).replace(/\/[^/]+$/, "")) + " 2>/dev/null || true", 15_000);
   }
   move(state, item, "advance");
   return { status: "progress", report: reportLine(state, item, "done"), questions: [], nextTick: true };
