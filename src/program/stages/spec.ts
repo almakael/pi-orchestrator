@@ -82,6 +82,7 @@ export async function stageSpec(state: RunState, cfg: Config, home: string, item
     { name: "files_disjoint", risk: "hard", verdict: outside.length === 0 ? "green" : "red", detail: outside.join(", ") },
     // Soft: the files were reverted above, so this is a note about the agent, not a blocker.
     { name: "files_owned", risk: "soft", verdict: strays.length === 0 ? "green" : "red", detail: strays.join(", ") },
+    { name: "files_budget", risk: "hard", verdict: item.files.length <= cfg.fileBudget.spec ? "green" : "red", detail: item.files.length + " file(s), budget " + cfg.fileBudget.spec },
     { name: "adds_only", risk: "hard", verdict: inPlace.length === 0 ? "green" : "red", detail: inPlace.join(", ") },
   ];
   const shell = await stageGates(cfg.profile, "spec", gateVars(state, item, cfg), cfg, state, item);

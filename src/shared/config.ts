@@ -31,6 +31,10 @@ export interface Config {
   /** "block" parks an item on every agent question; "default" lets it proceed and records the question. */
   questions: { mode: "block" | "default" };
   axioms: string[];
+  /** Hard cap on the files one item may touch: a proof is a module, not a folder of experiments. */
+  fileBudget: { spec: number; proof: number };
+  /** Keep finished worktrees on disk for inspection instead of collecting them. */
+  keepWorktrees: boolean;
   /** 'native_decide' trusts the compiler through Lean.ofReduceBool. Off unless a project asks. */
   allowNativeDecide: boolean;
   /** Extra extensions granted to research agents (e.g. donsetch). */
@@ -60,6 +64,9 @@ export const DEFAULT_CONFIG: Config = {
   },
   questions: { mode: "default" },
   axioms: ["propext", "Classical.choice", "Quot.sound"],
+  // spec = spec + probe + anchors + one helper; proof = module + check file + aggregator + one helper.
+  fileBudget: { spec: 4, proof: 4 },
+  keepWorktrees: false,
   // native_decide is honest but weaker: the kernel trusts compiled code instead of re-checking it.
   allowNativeDecide: false,
   agentExtensions: ["donsetch"],
@@ -155,6 +162,19 @@ export function parseConfig(raw: unknown): { ok: true; config: Config } | { ok: 
       return { ok: false, error: "config.axioms: expected an array of strings" };
     }
     c.axioms = [...(r.axioms as string[])];
+  }
+  if (r.fileBudget !== undefined) {
+    const v = r.fileBudget as Record<string, unknown>;
+    const spec = num(v?.spec, 1, 20);
+    const proof = num(v?.proof, 1, 20);
+    if (typeof v !== "object" || v === null || spec === null || proof === null) {
+      return { ok: false, error: "config.fileBudget: expected { spec, proof } in 1..20" };
+    }
+    c.fileBudget = { spec, proof };
+  }
+  if (r.keepWorktrees !== undefined) {
+    if (typeof r.keepWorktrees !== "boolean") return { ok: false, error: "config.keepWorktrees: expected a boolean" };
+    c.keepWorktrees = r.keepWorktrees;
   }
   if (r.allowNativeDecide !== undefined) {
     if (typeof r.allowNativeDecide !== "boolean") return { ok: false, error: "config.allowNativeDecide: expected a boolean" };

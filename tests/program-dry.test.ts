@@ -38,6 +38,8 @@ interface World {
   reports: string[];
   /** The spec agent answers with absolute paths instead of repo-relative ones. */
   absoluteSpecPaths: boolean;
+  /** Extra modules the prover scatters around. */
+  extraProofFiles: number;
 }
 
 const STATE_PATH = "/repo/.pi/pipe/runs/r-1/state.json";
@@ -112,6 +114,7 @@ function world(over: Partial<World> = {}): World {
     auditAxioms: "propext, Classical.choice, Quot.sound",
     reports: [],
     absoluteSpecPaths: false,
+    extraProofFiles: 0,
     ...over,
   };
 }
@@ -152,6 +155,8 @@ function shell(w: World, command: string): { exitCode: number; output: string } 
     // A re-run over an already merged spec: the files are tracked and only two of them changed.
     if (w.trackedSpecs) return { exitCode: 0, output: " M Spec/" + id + ".lean\n M Spec/" + id + ".Anchors.lean\n" };
     const extra = w.extraSpecFile ? ["Spec/" + id + ".Helper.lean"] : [];
+    const proofExtra = Array.from({ length: w.extraProofFiles }, (_v, i) => "Phys/Helper" + i + ".lean");
+    files.push(...proofExtra);
     return { exitCode: 0, output: [...files, ...extra].map((f) => "?? " + f).join("\n") + "\n" };
   }
   if (is("Probe.lean")) return w.trivialProbe ? { exitCode: 0, output: "" } : { exitCode: 1, output: "error: unsolved goals" };
@@ -230,6 +235,9 @@ describe("pipeline program", () => {
     // Every item owns a checkout and a branch: no two items can share a working tree.
     expect(w.commands.some((c) => c.includes("work/r-1/t1"))).toBe(true);
     expect(w.commands.some((c) => c.includes("merge") && c.includes("pipe/r-1/t1"))).toBe(true);
+    // A finished item collects its own worktree: the branch is merged, the checkout is only disk.
+    expect(w.commands.some((c) => c.includes("worktree remove"))).toBe(true);
+    expect(w.commands.some((c) => c.includes("branch -D"))).toBe(true);
     // One commit style for the whole pipeline: spec|proof(<id>): title, merge ..., wire: ...
     const messages = w.commands.filter((c) => c.includes(" commit ") && c.includes(" -m ")).map((c) => /-m '([^']*)'/.exec(c)?.[1] ?? "");
     expect(messages.length).toBeGreaterThan(0);
@@ -325,6 +333,14 @@ describe("pipeline program", () => {
     expect(item.gates["probe_declared"]!.verdict).toBe("green");
     expect(item.gates["adds_only"]!.verdict).toBe("green");
     expect(item.digests["probeFile"]).toBe("Spec/t1.Probe.lean");
+  });
+
+  it("refuses a prover that scatters a folder of experiments", async () => {
+    const code = await bundle();
+    const w = world({ extraProofFiles: 5 });
+    await settle(code, w);
+    expect(w.state.items[0]!.gates["files_budget"]!.verdict).toBe("red");
+    expect(w.state.merge.mergedInto).toBe(null);
   });
 
   it("refuses an axiom the prover smuggled into its own file", async () => {

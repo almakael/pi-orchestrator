@@ -4,6 +4,8 @@ import { DEFAULT_CONFIG, parseConfig } from "../src/shared/config.js";
 describe("defaults that guard honesty", () => {
   it("refuses native_decide and keeps the axiom list to the three standard ones", () => {
     expect(DEFAULT_CONFIG.allowNativeDecide).toBe(false);
+    expect(DEFAULT_CONFIG.fileBudget).toEqual({ spec: 4, proof: 4 });
+    expect(DEFAULT_CONFIG.keepWorktrees).toBe(false);
     expect(DEFAULT_CONFIG.axioms).toEqual(["propext", "Classical.choice", "Quot.sound"]);
   });
 });

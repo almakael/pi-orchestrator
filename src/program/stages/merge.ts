@@ -59,6 +59,11 @@ export async function stageMerge(state: RunState, cfg: Config, home: string, ite
 
 /** postMerge stage. */
 export async function stagePostMerge(state: RunState, cfg: Config, home: string, item: Item): Promise<TickOutput> {
+  // A finished item leaves nothing behind: the branch is merged, so the checkout is only disk.
+  if (!cfg.keepWorktrees) {
+    await sh("git -C " + q(state.repo) + " worktree remove --force " + q(worktree(state, item)), 120_000);
+    await sh("git -C " + q(state.repo) + " branch -D " + q(branchOf(state, item)), 60_000);
+  }
   move(state, item, "advance");
   return { status: "progress", report: reportLine(state, item, "done"), questions: [], nextTick: true };
 }

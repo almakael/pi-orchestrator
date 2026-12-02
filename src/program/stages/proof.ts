@@ -54,6 +54,8 @@ export async function stageProof(state: RunState, cfg: Config, home: string, ite
     // The spec itself carries `sorry` by design; only what the prover adds is scanned.
     const written = lean.filter((f) => !f.startsWith("Spec/"));
     const violations = written.flatMap((f) => scanProof(f, text.get(f) ?? "", { allowNativeDecide: cfg.allowNativeDecide !== false, allowedOptions: ["maxHeartbeats"] }));
+    // A proof is one module plus a check file: a folder of experiments is what a review cannot read.
+    gates.push({ name: "files_budget", risk: "hard", verdict: written.length <= cfg.fileBudget.proof ? "green" : "red", detail: written.length + " file(s), budget " + cfg.fileBudget.proof });
     gates.push({ name: "no_tamper", risk: "hard", verdict: violations.length === 0 ? "green" : "red", detail: violations.slice(0, 3).map((v) => v.path + ": " + v.reason).join("; ") });
 
     // The prover must close the statements the spec declared, not some other theorem it liked.
