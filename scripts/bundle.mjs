@@ -49,8 +49,9 @@ export async function bundleProgram() {
   const parts = [];
   for (const file of ORDER) parts.push("// " + file + NL + strip(await readFile(file, "utf8")).trimEnd());
   const source = parts.join(NL + NL);
-  // The guest text has a hard 64 KB budget: whitespace and syntax minification buy ~10 KB back.
-  // Identifiers stay readable on purpose - a crash in the guest has to name what broke.
-  const js = await transform(source, { loader: "ts", format: "esm", target: "es2022", minifyWhitespace: true, minifySyntax: true });
-  return js.code + NL + "return await main();" + NL;
+  // The guest text has a hard 64 KB budget; identifier minification buys ~12 KB. It renames the entry
+  // point too, so the call lives inside the parsed text instead of being appended after it.
+  const program = "(async () => {" + NL + source + NL + "return await main();" + NL + "})()";
+  const js = await transform(program, { loader: "ts", format: "esm", target: "es2022", minifyWhitespace: true, minifySyntax: true, minifyIdentifiers: true });
+  return "return " + js.code.trimEnd() + NL;
 }
