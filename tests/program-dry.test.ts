@@ -231,8 +231,8 @@ async function run(code: string, w: World, action = "start", answer?: { id: stri
     find: async () => "",
     ls: async () => "",
   };
-  const agents = {
-    run: async (req: { name?: string; task?: string }) => {
+  /** Answers as the model would; spawn/wait/stop wrap it so the program's bounded wait still works. */
+  const reply = async (req: { name?: string; task?: string }) => {
       w.tasks.push(String(req.task ?? ""));
       if (req.name === "plan") {
         const files = (id: string) => (w.profile !== "ts-code" ? ["Spec/" + id + ".lean"] : id.endsWith("tests") ? ["test/" + id + ".test.ts"] : ["src/" + id + ".ts"]);
@@ -263,7 +263,17 @@ async function run(code: string, w: World, action = "start", answer?: { id: stri
       }
       w.proofCalls += 1;
       return { id: "a3", status: "completed", text: "proved" };
+  };
+  const pending = new Map<string, { name?: string; task?: string }>();
+  const agents = {
+    spawn: async (req: { name?: string; task?: string }) => {
+      const id = "spawn-" + (pending.size + 1);
+      pending.set(id, req);
+      return { id, status: "running" };
     },
+    status: async () => ({ status: "completed" }),
+    wait: async ({ id }: { id: string }) => reply(pending.get(id) ?? {}),
+    stop: async () => ({ status: "stopped" }),
   };
   const jev = { evaluate: async () => ({ answers: { verdict: { choice: "accept" }, scope: { noul: 0.1 }, proof: { noul: 0.05 } } }) };
   const extensions = {};

@@ -1,7 +1,7 @@
 // One stage of one item. Every function here is pure dispatch: state in, state out, no scheduler.
 import type { Config } from "../../shared/config.js";
 import type { GateResult, Item, RunState, TickOutput } from "../../shared/types.js";
-import { agentDown, allDone, answerQuestion, assumed, logAgent, relativePath, absorbQuestions, branchOf, checkAxioms, checkProbes, changeVerdict, changed, commit, digest, event, extractTheorems, findAxioms, findSorry, gateVars, hardRed, isLocalLean, layout, loadConfig, loadState, modified, move, openQuestions, overlaps, parseStatus, prompt, promptBody, q, readText, readyBatch, record, remote, remoteDir, repairClaims, reportLine, retryItem, rewritten, runGate, saveState, scanProof, selftest, sh, slug, specVerdict, stageGates, START, SLACK_MS, stepItem, tail, theoremNames, wireSpec, worktree, writeText } from "../runtime.js";
+import { runAgent, agentDown, allDone, answerQuestion, assumed, logAgent, relativePath, absorbQuestions, branchOf, checkAxioms, checkProbes, changeVerdict, changed, commit, digest, event, extractTheorems, findAxioms, findSorry, gateVars, hardRed, isLocalLean, layout, loadConfig, loadState, modified, move, openQuestions, overlaps, parseStatus, prompt, promptBody, q, readText, readyBatch, record, remote, remoteDir, repairClaims, reportLine, retryItem, rewritten, runGate, saveState, scanProof, selftest, sh, slug, specVerdict, stageGates, START, SLACK_MS, stepItem, tail, theoremNames, wireSpec, worktree, writeText } from "../runtime.js";
 
 /**
  * The TypeScript spec stage: tests are the specification. There is no probe, no anchors and no Lean
@@ -10,7 +10,7 @@ import { agentDown, allDone, answerQuestion, assumed, logAgent, relativePath, ab
 async function stageSpecTs(state: RunState, cfg: Config, home: string, item: Item): Promise<TickOutput> {
   const dir = worktree(state, item);
   const tpl = await prompt(home, "spec-ts");
-  const result = await agents.run({
+  const result = await runAgent({
     task: promptBody(tpl, { requirement: state.requirement, item: item.title, files: item.files.join(", "), hint: item.hint ?? "", failure: item.lastFailure ?? "" }),
     name: "spec-" + item.id,
     model: cfg.model.spec,
@@ -87,7 +87,7 @@ async function scout(state: RunState, cfg: Config, home: string, item: Item): Pr
   const scratch = state.repo + "/.pi/pipe/runs/" + state.run + "/scratch/" + slug(item.id);
   await sh("mkdir -p " + q(scratch), 15_000);
   const tpl = await prompt(home, "hypothesis");
-  const result = await agents.run({
+  const result = await runAgent({
     task: promptBody(tpl, { requirement: state.requirement, item: item.title }),
     name: "hypothesis-" + item.id,
     model: cfg.model.spec,
@@ -144,7 +144,7 @@ export async function stageSpec(state: RunState, cfg: Config, home: string, item
     anchorsRequired = JSON.parse(item.digests.hypothesisAnchors) as string[];
   }
   const tpl = await prompt(home, "spec");
-  const result = await agents.run({
+  const result = await runAgent({
     task: promptBody(tpl, { requirement: state.requirement, item: item.title, files: item.files.join(", "), category: cfg.profile, hint: item.hint ?? "", failure: item.lastFailure ?? "", hypothesis: anchorsRequired.length > 0 ? "Hypothesis: " + item.digests.hypothesis + "\nAnchors that must appear verbatim in the anchors file:\n" + anchorsRequired.map((a) => "  " + a).join("\n") : "none" }),
     name: "spec-" + item.id,
     model: cfg.model.spec,

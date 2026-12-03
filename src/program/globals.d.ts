@@ -33,6 +33,10 @@ declare const pi: {
 };
 declare const agents: {
   run(args: AgentRequest): Promise<AgentResult>;
+  spawn(args: AgentRequest): Promise<{ id: string; status?: string }>;
+  status(args: { id: string }): Promise<{ status: string }>;
+  wait(args: { id: string }): Promise<AgentResult>;
+  stop(args: { id: string }): Promise<unknown>;
 };
 declare const jev: {
   evaluate(args: { state: unknown; questions: Record<string, unknown> }): Promise<{ answers: Record<string, { choice?: string; noul?: number; score?: number }> }>;

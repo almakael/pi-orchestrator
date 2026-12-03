@@ -10,12 +10,13 @@ import {
   START, SLACK_MS, makeItem, q, sh, isLocalLean, remote, readText, writeText, slug, worktree, branchOf, remoteDir, loadConfig, loadState, saveState, event, ensureWorktree, syncRemote, runGate, gateVars, stageGates, hardRed, record, move, selftest, absorbQuestions, assumed, question, commit, changed, rewritten, wireSpec, prompt, promptBody, SPEC_VERDICTS, specVerdict, changeVerdict, nextPlan,
   setLimits,
 } from "./runtime.js";
+import { runAgent } from "./runtime.js";
 import { stageSpec, stageSpecReview } from "./stages/spec.js";
 import { stageProof, stageAntiTamper } from "./stages/proof.js";
 import { stageCodeReview, stageMerge, stagePostMerge } from "./stages/merge.js";
 async function plan(state: RunState, cfg: Config, home: string): Promise<TickOutput> {
   const tpl = await prompt(home, "plan");
-  const result = await agents.run({
+  const result = await runAgent({
     task: promptBody(tpl, { requirement: state.requirement, repo: state.repo }),
     name: "plan",
     model: cfg.model.spec,

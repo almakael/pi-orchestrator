@@ -73,6 +73,29 @@ export async function loadState(runDir: string): Promise<RunState> {
   return JSON.parse(await readText(runDir + "/state.json")) as RunState;
 }
 
+/**
+ * A bounded agent call. Fabric's per-run timeoutMs did not stop a child that kept working — measured:
+ * a 5-second budget ran 37 seconds and still reported completed — so the deadline lives here: poll the
+ * run, stop it when the deadline passes, and hand the caller an honest "timed_out".
+ */
+export async function runAgent(req: AgentRequest): Promise<AgentResult> {
+  // The caller already states its budget per call; 10 minutes is the backstop when it does not.
+  const timeoutMs = Number((req as { timeoutMs?: number }).timeoutMs ?? 0) || 600_000;
+  const spawned = await agents.spawn({ ...req, timeoutMs });
+  const id = String(spawned.id ?? "");
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    const live = await agents.status({ id });
+    if (live.status !== "queued" && live.status !== "running") return agents.wait({ id });
+    if (Date.now() >= deadline) {
+      await agents.stop({ id }).catch(() => undefined);
+      return { id, status: "timed_out", error: "agent stopped after " + Math.round(timeoutMs / 1000) + " s without finishing" } as AgentResult;
+    }
+    // No setTimeout in the guest: a shell sleep is the one clock that always exists.
+    await sh("sleep 3", 6_000);
+  }
+}
+
 export async function saveState(runDir: string, state: RunState): Promise<void> {
   state.updatedAt = Date.now();
   await writeText(runDir + "/state.json", JSON.stringify(state, null, 2) + "\n");
@@ -331,7 +354,7 @@ export async function specVerdict(state: RunState, cfg: Config, item: Item, spec
     return (SPEC_VERDICTS as readonly string[]).includes(choice) ? choice : "wrong_meaning";
   }
   const tpl = await prompt(input.home, "review");
-  const result = await agents.run({
+  const result = await runAgent({
     task: promptBody(tpl, { requirement: state.requirement, item: item.title, spec: specSource.slice(0, 8000) }),
     name: "review-spec-" + item.id,
     model: cfg.model.review,
@@ -366,7 +389,7 @@ export async function changeVerdict(state: RunState, cfg: Config, item: Item, di
     return { outOfScope: (verdict.answers.scope?.noul ?? 1) > 0.6, weakened: (verdict.answers.proof?.noul ?? 1) > 0.5, note: "jev" };
   }
   const tpl = await prompt(input.home, "code-review");
-  const result = await agents.run({
+  const result = await runAgent({
     task: promptBody(tpl, { requirement: state.requirement, item: item.title, diff: diff.slice(0, 8000) }),
     name: "review-code-" + item.id,
     model: cfg.model.review,
