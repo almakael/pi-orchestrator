@@ -40,6 +40,8 @@ interface World {
   fixOnRetry: boolean;
   /** How many times the prover agent ran. */
   proofCalls: number;
+  /** The spec's tests already pass with no implementation: a vacuous spec. */
+  tsTestsPassEarly: boolean;
   /** Samples the proof stage may draw in one tick. */
   proofAttempts: number;
   /** Axioms the stub audit reports. */
@@ -137,6 +139,7 @@ function world(over: Partial<World> = {}): World {
     wrongTheorem: false,
     fixOnRetry: false,
     proofCalls: 0,
+    tsTestsPassEarly: false,
     proofAttempts: 1,
     auditAxioms: "propext, Classical.choice, Quot.sound",
     reports: [],
@@ -154,7 +157,11 @@ function shell(w: World, command: string): { exitCode: number; output: string } 
   const is = (needle: string) => command.includes(needle);
   if (w.profile === "ts-code") {
     if (is("status --porcelain")) return { exitCode: 0, output: "?? test/t1.test.ts\n" + (w.proverDone ? "?? src/math.ts\n" : "") };
-    if (is("npm test")) return { exitCode: 0, output: "\u2139 tests 4\n\u2139 pass 4\n\u2139 fail 0" };
+    if (is("npm test")) {
+      // Before the implementation exists the suite is red; a suite already green proves nothing.
+      if (!w.proverDone && !w.tsTestsPassEarly) return { exitCode: 1, output: "Error: sum is not a function" };
+      return { exitCode: 0, output: "\u2139 tests 4\n\u2139 pass 4\n\u2139 fail 0" };
+    }
     return { exitCode: 0, output: "" };
   }
   if (is("test -d") && is("&& echo present")) return { exitCode: 0, output: "present" };
@@ -310,6 +317,14 @@ describe("ts-code pipeline", () => {
     expect(w.commands.some((c) => /git add -A$/.test(c))).toBe(false);
     // One git per command: "git -C dir git add" is a usage error that stages nothing.
     expect(w.commands.filter((c) => /git -C \S+ git /.test(c))).toEqual([]);
+  });
+
+  it("refuses a spec whose tests already pass without the code", async () => {
+    const code = await bundle();
+    const w = world({ profile: "ts-code", tsTestsPassEarly: true });
+    await settle(code, w);
+    expect(w.state.items[0]!.gates.spec_fails_before_proof!.verdict).toBe("red");
+    expect(w.state.items[0]!.status).not.toBe("done");
   });
 
   it("refuses a spec with fewer than three test cases", async () => {

@@ -45,10 +45,14 @@ async function stageSpecTs(state: RunState, cfg: Config, home: string, item: Ite
   item.files = [...new Set([...named, ...item.files.filter((f) => named.includes(f))])].sort();
   const source = (await Promise.all(named.map((f) => readText(dir + "/" + f).catch(() => "")))).join("\n");
   const cases = (source.match(/\b(test|it)\s*\(/g) ?? []).length;
+  // Tests that already pass prove nothing: the spec must be red before the implementation exists,
+  // exactly like a Lean probe that compiles. One test run at spec time is the cheapest honest check.
+  const before = await sh("cd " + q(dir) + " && " + cfg.commands.localTest, 300_000);
   const gates: GateResult[] = [
     { name: "files_declared", risk: "hard", verdict: named.length === value.specFiles.length ? "green" : "red", detail: named.join(", ") },
     { name: "files_budget", risk: "hard", verdict: item.files.length <= cfg.fileBudget.spec ? "green" : "red", detail: item.files.length + " file(s), budget " + cfg.fileBudget.spec },
     { name: "tests_present", risk: "hard", verdict: cases >= 3 ? "green" : "red", detail: cases + " test case(s), need 3" },
+    { name: "spec_fails_before_proof", risk: "hard", verdict: before.exitCode === 0 ? "red" : "green", detail: before.exitCode === 0 ? "tests pass without the code" : "tests are red as they should be" },
     { name: "files_owned", risk: "soft", verdict: strays.length === 0 ? "green" : "red", detail: strays.join(", ") },
   ];
   record(item, gates);
