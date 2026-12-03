@@ -234,7 +234,10 @@ async function run(code: string, w: World, action = "start", answer?: { id: stri
   const agents = {
     run: async (req: { name?: string; task?: string }) => {
       w.tasks.push(String(req.task ?? ""));
-      if (req.name === "plan") return { id: "a1", status: "completed", value: { items: w.planItems.map((id) => ({ id, title: "add two " + id, files: ["Spec/" + id + ".lean"] })) } };
+      if (req.name === "plan") {
+        const files = (id: string) => (w.profile !== "ts-code" ? ["Spec/" + id + ".lean"] : id.endsWith("tests") ? ["test/" + id + ".test.ts"] : ["src/" + id + ".ts"]);
+        return { id: "a1", status: "completed", value: { items: w.planItems.map((id) => ({ id, title: "add two " + id, files: files(id) })) } };
+      }
       if (w.profile === "ts-code" && req.name?.startsWith("spec-")) {
         return { id: "a2", status: "completed", value: { specFiles: ["test/" + req.name.slice("spec-".length) + ".test.ts"] } };
       }
@@ -317,6 +320,15 @@ describe("ts-code pipeline", () => {
     expect(w.commands.some((c) => /git add -A$/.test(c))).toBe(false);
     // One git per command: "git -C dir git add" is a usage error that stages nothing.
     expect(w.commands.filter((c) => /git -C \S+ git /.test(c))).toEqual([]);
+  });
+
+  it("rejects a plan that splits the code from its tests", async () => {
+    const code = await bundle();
+    const w = world({ profile: "ts-code", planItems: ["impl", "tests"] });
+    // Both items exist, and the second one owns only a test file: the plan is refused, not left to merge.
+    const first = await run(code, w, "start");
+    expect(first.report).toContain("only test files");
+    expect(w.state.items.length).toBe(0);
   });
 
   it("refuses a spec whose tests already pass without the code", async () => {

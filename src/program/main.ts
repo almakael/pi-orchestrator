@@ -58,6 +58,18 @@ async function plan(state: RunState, cfg: Config, home: string): Promise<TickOut
     state.status = "failed";
     return { status: "failed", report: "plan failed: " + (result.error ?? "no items"), questions: [], nextTick: false };
   }
+  // A TypeScript item that owns only test files can never be proven alone: its prover must write the
+  // implementation, which belongs to another item. Reject the plan instead of discovering it at merge.
+  if (cfg.profile === "ts-code" && value.items.length > 1) {
+    const isTest = (f: string) => /(^|\/)(test|tests|__tests__)\//.test(f) || /\.test\.[cm]?[jt]sx?$/.test(f);
+    const onlyTests = value.items.filter((x) => x.files.length > 0 && x.files.every(isTest));
+    if (onlyTests.length > 0) {
+      if (state.ticks < 3) {
+        return { status: "progress", report: reportLine(state, null, "plan rejected: " + onlyTests.map((x) => x.id).join(", ") + " own only test files; code and tests are one item"), questions: [], nextTick: true };
+      }
+      return { status: "failed", report: "plan keeps splitting code from tests: " + onlyTests.map((x) => x.id).join(", "), questions: [], nextTick: false };
+    }
+  }
   const seen = new Set<string>();
   for (const raw of value.items) {
     const id = raw.id.replace(/[^A-Za-z0-9_-]/g, "").slice(0, 24) || "t" + (state.items.length + 1);
