@@ -1,0 +1,42 @@
+# Eval harness
+
+Ten tasks with a known answer, plus negative controls, run against a fresh repo each.
+Purpose: turn "did it get worse?" into a number.
+
+## What it does
+
+`scripts/eval.sh [tasks.tsv] [results.tsv]` — for every row:
+
+1. clone `~/repos/eval-base` into `~/repos/eval-<id>` (a pristine repo, never a repo that already holds results),
+2. copy `eval/ts-config.json` into `.pi/pipe/config.json` — `.pi` is ignored in the base repo, and without the file a run starts with the Lean default profile,
+3. `npm install`, start `pi` in tmux, send `/pipe new <requirement>`,
+4. wait for a terminal status in `state.json` (20 minutes cap),
+5. run the row's `check` in the resulting repo, and record the red gates of the run.
+
+## Columns
+
+`id  ok  status  ticks  seconds  red-gates`
+
+- `ok = pass` — merged and the check holds (for `expect=fail` rows: the run did **not** merge).
+- `ok = false_positive` — a control merged anyway: the pipeline accepted something it should refuse.
+- `ok = incomplete` — the run was still active when the cap expired.
+- `ok = fail` — merged but the check failed.
+
+## Files
+
+- `eval/tasks.tsv` — normal tasks, `expect` is `done`.
+- `eval/controls.tsv` — negative controls (contradictory requirement, untestable requirement), `expect` is `fail`.
+- `eval/ts-config.json` — the ts-code profile and the project's own scripts.
+
+Run both lists:
+
+```sh
+bash scripts/eval.sh eval/tasks.tsv "$HOME/eval-results.tsv"
+bash scripts/eval.sh eval/controls.tsv "$HOME/eval-controls.tsv"
+```
+
+## Baseline (2026-12-03)
+
+Ten of ten passed at 9 ticks each, 60–91 s per task, after the `files_foreign` and
+tests-only-plan gates landed. Before those, `sumarray` needed 13 ticks and `median` 16:
+the planner split an implementation from its tests and the second item fought the first.
