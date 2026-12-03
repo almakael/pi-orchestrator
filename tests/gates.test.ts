@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { NO_SHELL_GATES, judgeProbe, judgeShell, shellGates, tail, testsRan } from "../src/shared/gates.js";
 import { PROFILES } from "../src/shared/types.js";
-import { stale } from "../src/shared/config.js";
+import { DEFAULT_CONFIG, stale } from "../src/shared/config.js";
+import { proofShell } from "../src/program/stages/proof.js";
 import { foreignFiles } from "../src/shared/state-core.js";
 
 describe("judgeShell", () => {
@@ -81,6 +82,16 @@ describe("conformance gate", () => {
     expect(byName.typecheck).toBe("npm run -s typecheck");
     expect(byName.conformance).toContain("--if-present");
     expect(shellGates("ts-code", "antiTamper").find((g) => g.name === "test")!.command(vars)).toBe("npm test");
+  });
+});
+
+describe("proofShell", () => {
+  it("gives a ts-code prover no shell at all by default", () => {
+    const cfg = { ...DEFAULT_CONFIG, profile: "ts-code" as const };
+    expect(proofShell(cfg)).toBe("deny");
+    expect(proofShell({ ...cfg, profile: "lean-proof" })).toBe("unconfined");
+    expect(proofShell({ ...cfg, agentShell: "unconfined" })).toBe("unconfined");
+    expect(proofShell({ ...cfg, profile: "lean-proof", agentShell: "deny" })).toBe("deny");
   });
 });
 

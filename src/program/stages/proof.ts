@@ -3,6 +3,18 @@ import type { Config } from "../../shared/config.js";
 import type { GateResult, Item, RunState, TickOutput } from "../../shared/types.js";
 import { runAgent, agentDown, allDone, answerQuestion, assumed, logAgent, absorbQuestions, branchOf, checkAxioms, checkProbes, changeVerdict, changed, commit, digest, event, extractTheorems, findAxioms, findSorry, foreignFiles, gateVars, hardRed, isLocalLean, layout, loadConfig, loadState, modified, move, openQuestions, overlaps, parseStatus, prompt, promptBody, q, readText, readyBatch, record, remote, remoteDir, repairClaims, reportLine, retryItem, rewritten, runGate, saveState, scanProof, selftest, sh, slug, specVerdict, stageGates, START, SLACK_MS, stepItem, tail, theoremNames, wireSpec, worktree, writeText } from "../runtime.js";
 
+/** Bash is only offered where a build genuinely needs iterating, and never to a ts-code prover by default. */
+export function proofShell(cfg: Config): "deny" | "unconfined" {
+  if (cfg.agentShell === "deny") return "deny";
+  if (cfg.agentShell === "unconfined") return "unconfined";
+  return cfg.profile === "ts-code" ? "deny" : "unconfined";
+}
+
+function proofTools(cfg: Config): string[] {
+  const read = ["read", "grep", "find", "ls", "write", "edit"];
+  return proofShell(cfg) === "deny" ? read : [...read, "bash"];
+}
+
 /** proof stage. */
 export async function stageProof(state: RunState, cfg: Config, home: string, item: Item): Promise<TickOutput> {
   const tpl = await prompt(home, cfg.profile === "ts-code" ? "prover-ts" : "prover");
@@ -11,9 +23,11 @@ export async function stageProof(state: RunState, cfg: Config, home: string, ite
     task: promptBody(tpl, { requirement: state.requirement, item: item.title, spec: specSource.slice(0, 8000), failure: item.lastFailure ?? "", hint: item.hint ?? "" }),
     name: "prover-" + item.id,
     model: cfg.model.prover,
-    tools: ["read", "grep", "find", "ls", "write", "edit", "bash"],
+    tools: proofTools(cfg),
     writableRoots: [worktree(state, item)],
-    shell: "unconfined",
+    // An unconfined shell is not a sandbox: it can write to the main checkout, which then blocks the
+    // merge. A ts-code prover needs no shell at all — the gates run its tests.
+    shell: proofShell(cfg),
     cwd: worktree(state, item),
     timeoutMs: cfg.agentTimeoutMs,
   });

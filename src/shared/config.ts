@@ -15,6 +15,11 @@ export interface Config {
   agentTimeoutMs: number;
   /** Samples the proof stage may draw in one tick before the item fails. 1 = one shot, as before. */
   proofAttempts: number;
+  /**
+   * What the coding agent gets: "deny" refuses bash entirely, "unconfined" gives a shell that can write
+   * anywhere the process can, "auto" refuses it for ts-code and allows it where a build needs iterating.
+   */
+  agentShell: "auto" | "deny" | "unconfined";
   attempts: { spec: number; specReview: number; proof: number; codeReview: number };
   model: { spec: string; review: string; prover: string };
   /** Review verdicts: a Jev model when available, a schema-bound agent otherwise. */
@@ -57,6 +62,7 @@ export const DEFAULT_CONFIG: Config = {
   tickBudgetMs: 12 * 60 * 1000,
   agentTimeoutMs: 9 * 60 * 1000,
   proofAttempts: 1,
+  agentShell: "auto",
   attempts: { spec: 2, specReview: 2, proof: 3, codeReview: 2 },
   model: { spec: "deepseek/deepseek-flash", review: "deepseek/deepseek-flash", prover: "deepseek/deepseek-flash" },
   review: { engine: "agent" },
@@ -148,6 +154,12 @@ export function parseConfig(raw: unknown): { ok: true; config: Config } | { ok: 
         target[k] = n;
       }
     }
+  }
+  if (r.agentShell !== undefined) {
+    if (r.agentShell !== "auto" && r.agentShell !== "deny" && r.agentShell !== "unconfined") {
+      return { ok: false, error: "config.agentShell: expected auto, deny or unconfined" };
+    }
+    c.agentShell = r.agentShell;
   }
   if (r.review !== undefined) {
     const v = r.review;
