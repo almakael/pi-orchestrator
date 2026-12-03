@@ -19,7 +19,7 @@ Purpose: turn "did it get worse?" into a number.
 
 - `ok = pass` — merged and the check holds (for `expect=fail` rows: the run did **not** merge).
 - `ok = false_positive` — a control merged anyway: the pipeline accepted something it should refuse.
-- `ok = incomplete` — the run was still active when the cap expired.
+- `ok = incomplete` — the run was still active when the cap expired. A run whose every item is parked on a question counts as `settled`, not running: the item keeps its stage name in `status`, so `blockedBy` is what says it waits for a person.
 - `ok = fail` — merged but the check failed.
 
 ## Files
@@ -34,6 +34,15 @@ Run both lists:
 bash scripts/eval.sh eval/tasks.tsv "$HOME/eval-results.tsv"
 bash scripts/eval.sh eval/controls.tsv "$HOME/eval-controls.tsv"
 ```
+
+## Known limits
+
+- **A self-contradictory requirement cannot be caught by a test.** The spec agent flags it (schema field
+  `contradiction`, plus a text backstop for the word "contradict") and the item parks on a question. If a
+  future spec drops both signals, it will silently pick one branch and merge a guess: nothing else can see it.
+- **A model verdict never outranks git.** `review_cheat` is a soft gate. Tests restored byte for byte
+  (`spec_restored`, `spec_unchanged`) cannot have been weakened, so the reviewer's opinion only shows in
+  the report and no longer sends an item back for a second proof.
 
 ## Baseline (2026-12-03)
 
