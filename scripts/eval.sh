@@ -53,6 +53,8 @@ except Exception:
     print('-')
 " 2>/dev/null || echo -)
   printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$id" "$ok" "$status" "$ticks" "$elapsed" "$red" >> "$OUT"
+  # The worktree of a finished item holds its node_modules; the row above already carries the evidence.
+  rm -rf .pi/pipe/work
   echo "$id $ok $status ticks=$ticks ${elapsed}s"
   tmux kill-session -t ev 2>/dev/null
 done < "$TASKS"
