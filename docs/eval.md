@@ -46,6 +46,19 @@ bash scripts/eval.sh eval/controls.tsv "$HOME/eval-controls.tsv"
 
 ## Baseline (2026-12-03)
 
-Ten of ten passed at 9 ticks each, 60–91 s per task, after the `files_foreign` and
-tests-only-plan gates landed. Before those, `sumarray` needed 13 ticks and `median` 16:
-the planner split an implementation from its tests and the second item fought the first.
+Ten of ten passed at 9 ticks each (one at 10), 80–111 s per task, both controls `pass`:
+`contradiction` settled in 20 s, `untestable` in 71 s on `spec_fails_before_proof`.
+
+Measured after three fixes, each of which showed up as 3–4 extra ticks per task:
+
+- the main checkout is restored **one file at a time** before merging. A combined
+  `git checkout -- a b` aborts entirely when one path is untracked, so the tracked half stayed
+  modified and every merge looked like a conflict;
+- `review_cheat` is a soft gate: tests restored byte for byte cannot have been weakened, so a model
+  verdict no longer sends the item back for a second proof;
+- the contradiction signal is the spec's own words, not an agent answer. Asked directly, the spec
+  agent called eight ordinary tasks out of ten self-contradictory.
+
+Earlier baselines, for comparison: 9 ticks / 60–91 s with `files_foreign` and tests-only-plan
+gates; before those, `sumarray` needed 13 ticks and `median` 16, because the planner split an
+implementation from its tests and the second item fought the first.
