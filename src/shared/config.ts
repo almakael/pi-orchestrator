@@ -1,5 +1,5 @@
 // .pi/pipe/config.json: read, validate, default. No zod, no schema library.
-import { PROFILES, type Profile } from "./types.js";
+import { PROFILES, type Profile, type RunState } from "./types.js";
 
 export interface Config {
   profile: Profile;
@@ -199,4 +199,10 @@ export function parseConfig(raw: unknown): { ok: true; config: Config } | { ok: 
     c.agentExtensions = [...(r.agentExtensions as string[])];
   }
   return { ok: true, config: c };
+}
+
+/** A run with no tick for three budgets is dead: its session is gone, not thinking. */
+export function stale(state: RunState, tickBudgetMs: number, now = Date.now()): boolean {
+  if (state.status !== "active") return false;
+  return now - (state.updatedAt || state.startedAt) > 3 * tickBudgetMs;
 }

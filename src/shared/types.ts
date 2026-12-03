@@ -74,6 +74,8 @@ export interface RunState {
   branch: string;
   ticks: number;
   startedAt: number;
+  /** Written on every save: a run whose heartbeat is old is dead, not slow. */
+  updatedAt: number;
   status: "active" | "waiting" | "done" | "failed" | "cancelled";
   items: Item[];
   merge: MergeState;

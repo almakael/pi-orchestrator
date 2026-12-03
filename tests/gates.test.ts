@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { NO_SHELL_GATES, judgeProbe, judgeShell, shellGates, tail, testsRan } from "../src/shared/gates.js";
 import { PROFILES } from "../src/shared/types.js";
+import { stale } from "../src/shared/config.js";
 
 describe("judgeShell", () => {
   it("reads the JSON verdict line", () => {
@@ -79,6 +80,15 @@ describe("conformance gate", () => {
     expect(byName.typecheck).toBe("npm run -s typecheck");
     expect(byName.conformance).toContain("--if-present");
     expect(shellGates("ts-code", "antiTamper").find((g) => g.name === "test")!.command(vars)).toBe("npm test");
+  });
+});
+
+describe("stale", () => {
+  it("calls a silent active run dead after three budgets, and leaves the rest alone", () => {
+    const base = { startedAt: 0, updatedAt: 0 } as never;
+    expect(stale({ ...(base as object), status: "active" } as never, 1000, 3000)).toBe(false);
+    expect(stale({ ...(base as object), status: "active" } as never, 1000, 3001)).toBe(true);
+    expect(stale({ ...(base as object), status: "done" } as never, 1000, 999_999)).toBe(false);
   });
 });
 

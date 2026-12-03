@@ -77,6 +77,7 @@ function world(over: Partial<World> = {}): World {
     branch: "pipe/r-1",
     ticks: 0,
     startedAt: Date.now(),
+    updatedAt: Date.now(),
     status: "active",
     items: [],
     merge: { mergedInto: null, postMerge: null },

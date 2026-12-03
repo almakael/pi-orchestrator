@@ -10,6 +10,7 @@ import {
   type FabricProgramRunReplyV1,
 } from "pi-fabric/protocol";
 import { createRun, loadState, runsRoot, saveState } from "../node/state-io.js";
+import { DEFAULT_CONFIG, stale } from "../shared/config.js";
 import type { Profile, Question, TickOutput } from "../shared/types.js";
 
 const HOME = fileURLToPath(new URL("../../", import.meta.url));
@@ -210,7 +211,10 @@ export default function (pi: PiApi) {
         }
         const state = await loadState(runDir);
         const items = state.items.map((i) => i.id + ":" + i.status).join(" ") || "(planned yet?)";
-        ctx.ui.notify(state.run + " [" + state.status + "] ticks=" + state.ticks + " · " + items, "info");
+        const ago = Math.round((Date.now() - (state.updatedAt || state.startedAt)) / 60_000);
+        const dead = stale(state, DEFAULT_CONFIG.tickBudgetMs);
+        const note = dead ? " · STALLED: no tick for " + ago + " min, resume or cancel it" : "";
+        ctx.ui.notify(state.run + " [" + state.status + "] ticks=" + state.ticks + " · " + items + note, dead ? "warn" : "info");
         return;
       }
       if (sub === "runs") {
@@ -222,7 +226,9 @@ export default function (pi: PiApi) {
           const state = await loadState(path.join(root, name)).catch(() => null);
           if (!state) continue;
           const live = state.items.filter((i) => !["done", "escalated", "blocked", "cancelled"].includes(i.status));
-          rows.push(state.run + " [" + state.status + "] ticks=" + state.ticks + " · " + (live.map((i) => i.id + ":" + i.status).join(" ") || "-"));
+          const ago = Math.round((Date.now() - (state.updatedAt || state.startedAt)) / 60_000);
+          const note = state.status === "active" && ago > 10 ? " · STALLED " + ago + "min" : "";
+          rows.push(state.run + " [" + state.status + "] ticks=" + state.ticks + note + " · " + (live.map((i) => i.id + ":" + i.status).join(" ") || "-"));
         }
         ctx.ui.notify(rows.join("\n") || "pipe: no runs in this project", rows.length > 0 ? "info" : "warn");
         return;

@@ -45,6 +45,7 @@ export async function createRun(args: { repo: string; requirement: string; profi
     branch: "pipe/" + run,
     ticks: 0,
     startedAt: now,
+    updatedAt: now,
     status: "active",
     items: [],
     merge: { mergedInto: null, postMerge: null },

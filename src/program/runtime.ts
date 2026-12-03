@@ -74,8 +74,10 @@ export async function loadState(runDir: string): Promise<RunState> {
 }
 
 export async function saveState(runDir: string, state: RunState): Promise<void> {
+  state.updatedAt = Date.now();
   await writeText(runDir + "/state.json", JSON.stringify(state, null, 2) + "\n");
 }
+
 
 export async function event(runDir: string, payload: Record<string, unknown>): Promise<void> {
   const line = JSON.stringify({ at: Date.now(), ...payload }) + "\n";
