@@ -33,7 +33,8 @@ while IFS=$'\t' read -r id requirement check expect; do
     run=$(ls -t .pi/pipe/runs 2>/dev/null | head -1)
     [ -z "$run" ] && continue
     status=$(python3 -c "import json;print(json.load(open('.pi/pipe/runs/$run/state.json'))['status'])" 2>/dev/null || echo running)
-    case "$status" in done|failed|cancelled) break ;; esac
+    # escalated is terminal too: the item waits for a person, and the run stops ticking.
+    case "$status" in done|failed|cancelled|escalated|blocked) break ;; esac
   done
   elapsed=$(( $(date +%s) - start ))
   ticks=$(python3 -c "import json;print(json.load(open('.pi/pipe/runs/$run/state.json'))['ticks'])" 2>/dev/null || echo 0)
