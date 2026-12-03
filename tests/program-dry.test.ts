@@ -7,6 +7,10 @@ import { bundleProgram } from "../scripts/bundle.mjs";
 const bundle = async (): Promise<string> => bundleProgram();
 
 interface World {
+  /** ts-code runs the same stages with different gates and no Lean artifacts at all. */
+  profile: "lean-proof" | "ts-code";
+  /** The prover has written its source, so git reports it as changed. */
+  proverDone: boolean;
   files: Map<string, string>;
   commands: string[];
   /** Prompt text of every agent call, so a hint can be traced into the model. */
@@ -83,9 +87,16 @@ function world(over: Partial<World> = {}): World {
     merge: { mergedInto: null, postMerge: null },
     questions: [],
   };
+  const ts = over.profile === "ts-code";
   return {
+    profile: "lean-proof",
+    proverDone: false,
+    ...over,
     files: new Map([
-      ["/repo/.pi/pipe/config.json", JSON.stringify({ concurrency: over.concurrency ?? 1, tickBudgetMs: 600000, agentTimeoutMs: 300000, hypothesis: { enabled: over.hypothesis ?? false } })],
+      ["/repo/.pi/pipe/config.json", JSON.stringify(ts
+        ? { profile: "ts-code", concurrency: over.concurrency ?? 1, tickBudgetMs: 600000, agentTimeoutMs: 300000, commands: { build: "x", checkFile: "y", lint: "z", localBuild: "npm run -s typecheck", localTest: "npm test" } }
+        : { concurrency: over.concurrency ?? 1, tickBudgetMs: 600000, agentTimeoutMs: 300000, hypothesis: { enabled: over.hypothesis ?? false } })],
+      ...(ts ? [["/repo/.pi/pipe/work/r-1/t1/test/t1.test.ts", "import { test } from \"node:test\";\n" + [1, 2, 3, 4].map((n) => "test(\"case " + n + "\", () => {});\n").join("")] as [string, string]] : []),
       [STATE_PATH, JSON.stringify(state)],
       ...readdirSync(new URL("../prompts/", import.meta.url)).map((name): [string, string] => [
         "/pkg/prompts/" + name,
@@ -132,6 +143,11 @@ function world(over: Partial<World> = {}): World {
 function shell(w: World, command: string): { exitCode: number; output: string } {
   w.commands.push(command);
   const is = (needle: string) => command.includes(needle);
+  if (w.profile === "ts-code") {
+    if (is("status --porcelain")) return { exitCode: 0, output: "?? test/t1.test.ts\n" + (w.proverDone ? "?? src/math.ts\n" : "") };
+    if (is("npm test")) return { exitCode: 0, output: "\u2139 tests 4\n\u2139 pass 4\n\u2139 fail 0" };
+    return { exitCode: 0, output: "" };
+  }
   if (is("test -d") && is("&& echo present")) return { exitCode: 0, output: "present" };
   if (is("worktree add") || is("rev-parse HEAD")) return { exitCode: 0, output: "commit123" };
   if (is("diff --name-only --diff-filter=U")) return { exitCode: w.mergeConflict ? 0 : 0, output: w.mergeConflict ?? "" };
@@ -203,6 +219,13 @@ async function run(code: string, w: World, action = "start", answer?: { id: stri
     run: async (req: { name?: string; task?: string }) => {
       w.tasks.push(String(req.task ?? ""));
       if (req.name === "plan") return { id: "a1", status: "completed", value: { items: w.planItems.map((id) => ({ id, title: "add two " + id, files: ["Spec/" + id + ".lean"] })) } };
+      if (w.profile === "ts-code" && req.name?.startsWith("spec-")) {
+        return { id: "a2", status: "completed", value: { specFiles: ["test/" + req.name.slice("spec-".length) + ".test.ts"] } };
+      }
+      if (w.profile === "ts-code" && req.name?.startsWith("prover-")) {
+        w.proverDone = true;
+        return { id: "a3", status: "completed", text: "implemented" };
+      }
       if (req.name?.startsWith("spec-")) {
         const id = req.name.slice("spec-".length);
         if (w.specTimeouts > 0) {
@@ -232,6 +255,36 @@ const tick = async (code: string, w: World, action = "tick") => {
   w.state = stateOf(w);
   return out;
 };
+
+describe("ts-code pipeline", () => {
+  it("runs tests-as-spec to merge with no Lean artifact and no scout", async () => {
+    const code = await bundle();
+    const w = world({ profile: "ts-code" });
+    const seen = await settle(code, w);
+    expect(seen.at(-1)).toBe("done");
+    // The hypothesis scout hunts Lean anchors: a TypeScript item must never pay for it.
+    expect(w.tasks.some((t) => t.toLowerCase().includes("anchor"))).toBe(false);
+    expect(w.tasks.some((t) => t.includes("node:test"))).toBe(true);
+    const gates = Object.keys(w.state.items[0]!.gates);
+    expect(gates).toContain("tests_present");
+    expect(gates).toContain("spec_unchanged");
+    expect(gates).toContain("tests_ran");
+    // Nothing Lean survives in a TypeScript item.
+    expect(gates.filter((g) => /probe|axiom|statement|anchor/.test(g))).toEqual([]);
+    expect(w.state.items[0]!.files).toEqual(["test/t1.test.ts", "src/math.ts"]);
+    expect(w.state.merge.mergedInto).toBe("main");
+  });
+
+  it("refuses a spec with fewer than three test cases", async () => {
+    const code = await bundle();
+    const w = world({ profile: "ts-code" });
+    // The spec agent's file holds four cases; a spec that writes one is red before any proof runs.
+    w.files.set("/repo/.pi/pipe/work/r-1/t1/test/t1.test.ts", "test(\"only\", () => {});\n");
+    await settle(code, w);
+    expect(w.state.items[0]!.gates.tests_present!.verdict).toBe("red");
+    expect(w.state.items[0]!.status).not.toBe("done");
+  });
+});
 
 describe("pipeline program", () => {
   it("goes from a requirement to a merged item with no model decisions in code", async () => {
