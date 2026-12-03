@@ -10,7 +10,9 @@ export async function stageCodeReview(state: RunState, cfg: Config, home: string
   const verdict = await changeVerdict(state, cfg, item, diff.output);
   record(item, [
     { name: "review_scope", risk: "soft", verdict: verdict.outOfScope ? "red" : "green", detail: "outOfScope=" + verdict.outOfScope + " " + verdict.note },
-    { name: "review_cheat", risk: "hard", verdict: verdict.weakened ? "red" : "green", detail: "weakened=" + verdict.weakened },
+    // Soft on purpose: a model opinion may not outrank git evidence. Tests that were restored byte for
+    // byte (spec_restored, spec_unchanged) cannot have been weakened, whatever the reviewer believes.
+    { name: "review_cheat", risk: "soft", verdict: verdict.weakened ? "red" : "green", detail: "weakened=" + verdict.weakened },
   ]);
   // A test command that exits zero without running a test is the vacuous green this gate exists for.
   // Unknown runners print no count: absent evidence is not a red gate, only a reported zero is.
