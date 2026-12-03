@@ -244,6 +244,13 @@ export async function stageSpec(state: RunState, cfg: Config, home: string, item
 
 /** specReview stage. */
 export async function stageSpecReview(state: RunState, cfg: Config, home: string, item: Item): Promise<TickOutput> {
+  // The reviewer judges Lean statements; for a TypeScript item the tests themselves are the spec and
+  // the deterministic tests_present gate is the only check that can judge them without guessing.
+  if (cfg.profile === "ts-code") {
+    record(item, [{ name: "spec_review", risk: "soft", verdict: "green", detail: "skipped: tests are the spec" }]);
+    move(state, item, "advance");
+    return { status: "progress", report: reportLine(state, item, "spec review skipped for ts-code"), questions: [], nextTick: true };
+  }
   const specSource = (await Promise.all(item.files.map((f) => readText(worktree(state, item) + "/" + f).catch(() => "")))).join("\n");
   const choice = await specVerdict(state, cfg, item, specSource);
   record(item, [{ name: "spec_review", risk: "soft", verdict: choice === "accept" ? "green" : "red", detail: choice }]);
