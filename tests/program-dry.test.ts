@@ -306,8 +306,10 @@ describe("ts-code pipeline", () => {
     expect(w.state.items[0]!.files).toEqual(["test/t1.test.ts", "src/math.ts"]);
     expect(w.state.merge.mergedInto).toBe("main");
     // The commit stages the item's own files: a gate that litters the tree cannot bury the diff.
-    expect(w.commands.some((c) => c.includes("git add -A --") && c.includes("test/t1.test.ts"))).toBe(true);
+    expect(w.commands.some((c) => c.includes("add -A --") && c.includes("test/t1.test.ts"))).toBe(true);
     expect(w.commands.some((c) => /git add -A$/.test(c))).toBe(false);
+    // One git per command: "git -C dir git add" is a usage error that stages nothing.
+    expect(w.commands.filter((c) => /git -C \S+ git /.test(c))).toEqual([]);
   });
 
   it("refuses a spec with fewer than three test cases", async () => {

@@ -255,7 +255,7 @@ export async function commit(state: RunState, item: Item, message: string): Prom
   const dir = worktree(state, item);
   // Only what the item owns: a gate that leaves build artifacts (a Lean IR dump, a dist folder) must
   // not smuggle them into the branch, where they would bury the real diff in the merge review.
-  const owned = item.files.length > 0 ? "git add -A -- " + item.files.map(q).join(" ") : "git add -A";
+  const owned = item.files.length > 0 ? "add -A -- " + item.files.map(q).join(" ") : "add -A";
   await sh("git -C " + q(dir) + " " + owned, 60_000);
   const c = await sh("git -C " + q(dir) + " -c user.name=pi-orchestrator -c user.email=pipe@localhost commit -q -m " + q(message), 60_000);
   const sha = await sh("git -C " + q(dir) + " rev-parse HEAD", 15_000);
