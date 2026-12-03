@@ -146,8 +146,9 @@ export async function runGate(gate: ShellGate, vars: GateVars, cfg: Config, stat
     const synced = await syncRemote(state, item, cfg);
     if (!synced.ok) return { name: gate.name, risk: gate.risk, verdict: "red", detail: synced.detail };
   }
-  // Gates read the worktree, never the caller's cwd: both modes cd first.
-  const dir = isLocalLean(cfg) ? worktree(state, item) : remoteDir(cfg, state, item);
+  // Gates read the worktree, never the caller's cwd: both modes cd first. A "local" gate runs where
+  // pi runs — the project's own npm scripts are there, and a ts-code item never has a remote mirror.
+  const dir = gate.where === "local" || isLocalLean(cfg) ? worktree(state, item) : remoteDir(cfg, state, item);
   const result = await sh("cd " + q(dir) + " && " + command, gate.timeoutMs);
   const verdict = gate.name === "probe_not_trivial" ? judgeProbe(result) : judgeShell(result, gate.expect ?? "pass");
   return { name: gate.name, risk: gate.risk, verdict: verdict.verdict, detail: verdict.detail };
