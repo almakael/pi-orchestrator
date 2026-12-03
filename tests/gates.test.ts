@@ -96,6 +96,8 @@ describe("testsRan", () => {
   it("is red only when the runner reports zero passes", () => {
     expect(testsRan("ℹ tests 0\nℹ pass 0\nℹ fail 0").verdict).toBe("red");
     expect(testsRan("ℹ pass 15").verdict).toBe("green");
+    expect(testsRan("Tests  104 passed (104)").detail).toBe("104 test(s) ran");
+    expect(testsRan("Tests  0 passed (0)").verdict).toBe("red");
     expect(testsRan("ok 3 tests").detail).toBe("no test count in the output");
   });
 });
