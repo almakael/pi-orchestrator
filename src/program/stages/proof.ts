@@ -58,6 +58,11 @@ export async function stageProof(state: RunState, cfg: Config, home: string, ite
       gates.push({ name: "spec_restored", risk: "hard", verdict: restored.exitCode === 0 ? "green" : "red", detail: tail(restored.output) });
       gates.push({ name: "spec_unchanged", risk: "hard", verdict: digest(now) === item.digests.spec ? "green" : "red", detail: "tests digest" });
     }
+    // A test command that exits zero without running a test is the vacuous green this gate exists for.
+    const testGate = gates.find((g) => g.name === "test");
+    const counted = testGate ? /pass (\d+)/.exec(testGate.detail) : null;
+    const ran = counted ? Number(counted[1]) : null;
+    gates.push({ name: "tests_ran", risk: "hard", verdict: ran === 0 ? "red" : "green", detail: ran === null ? "no test count in the output" : ran + " test(s) ran" });
   }
   if (cfg.profile !== "ts-code") {
     const lean = item.files.filter((f) => f.endsWith(".lean"));
