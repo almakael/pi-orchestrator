@@ -38,8 +38,17 @@ export async function stageMerge(state: RunState, cfg: Config, home: string, ite
   const dirt = parseStatus((await sh("git -C " + q(repo) + " status --porcelain -uall", 60_000)).output);
   const restore = dirt.filter((f) => item.files.includes(f));
   if (restore.length > 0) {
-    await sh("git -C " + q(repo) + " checkout -- " + restore.map(q).join(" ") + " 2>/dev/null; git -C " + q(repo) + " clean -fdq -- " + restore.map(q).join(" "), 60_000);
-    record(item, [{ name: "repo_dirty_restored", risk: "soft", verdict: "green", detail: restore.join(", ") }]);
+    // One file at a time: checkout refuses the whole pathspec when any one of them is untracked, so a
+    // combined call left the tracked half modified and the merge failed for a reason nobody could read.
+    for (const f of restore) {
+      await sh("git -C " + q(repo) + " checkout -- " + q(f) + " 2>/dev/null; git -C " + q(repo) + " clean -fdq -- " + q(f) + " 2>/dev/null");
+    }
+    const left = parseStatus((await sh("git -C " + q(repo) + " status --porcelain -uall", 60_000)).output).filter((f) => restore.includes(f));
+    record(item, [{ name: "repo_dirty_restored", risk: left.length === 0 ? "soft" : "hard", verdict: left.length === 0 ? "green" : "red", detail: left.length === 0 ? restore.join(", ") : "still dirty: " + left.join(", ") }]);
+    if (left.length > 0) {
+      move(state, item, "fail", "the main checkout still holds the item's files: " + left.join(", "));
+      return { status: "progress", report: reportLine(state, item, "main checkout is dirty"), questions: openQuestions(state), nextTick: item.status !== "escalated" };
+    }
   }
   const mergeCmd = "git -C " + q(repo) + " -c user.name=pi-orchestrator -c user.email=pipe@localhost merge --no-ff -q -m "
     + q("merge " + branchOf(state, item) + " (" + item.id + ")") + " " + q(branchOf(state, item));

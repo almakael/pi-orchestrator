@@ -159,7 +159,9 @@ function shell(w: World, command: string): { exitCode: number; output: string } 
   w.commands.push(command);
   const is = (needle: string) => command.includes(needle);
   if (w.profile === "ts-code") {
-    if (is("status --porcelain")) return { exitCode: 0, output: "?? test/t1.test.ts\n" + (w.proverDone ? "?? src/math.ts\n" : "") };
+    // The main checkout is asked about too; only a command naming the worktree describes the item.
+    if (is("status --porcelain") && is("work/r-1")) return { exitCode: 0, output: "?? test/t1.test.ts\n" + (w.proverDone ? "?? src/math.ts\n" : "") };
+    if (is("status --porcelain")) return { exitCode: 0, output: w.mainDirty ? "?? test/t1.test.ts\n" : "" };
     if (is("npm test")) {
       // Before the implementation exists the suite is red; a suite already green proves nothing.
       if (!w.proverDone && !w.tsTestsPassEarly) return { exitCode: 1, output: "Error: sum is not a function" };
@@ -418,6 +420,9 @@ describe("pipeline program", () => {
     await settle(code, w);
     // The merge would be refused for a file the item owns; the branch version is the one that ships.
     expect(w.commands.some((c) => c.includes("checkout --") && c.includes("t1"))).toBe(true);
+    // One file at a time: a combined pathspec aborts entirely when one path is untracked.
+    const restores = w.commands.filter((c) => c.includes("clean -fdq --"));
+    expect(new Set(restores).size).toBe(restores.length);
     expect(w.state.items[0]!.gates.repo_dirty_restored).toBeDefined();
   });
 
