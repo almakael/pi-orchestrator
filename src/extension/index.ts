@@ -11,6 +11,16 @@ import {
 } from "pi-fabric/protocol";
 import { createRun, loadState, runsRoot, saveState } from "../node/state-io.js";
 import { DEFAULT_CONFIG, stale } from "../shared/config.js";
+
+/** The project's own budget wins: a slow project must not look dead at the default pace. */
+function tickBudget(repo: string): number {
+  try {
+    const raw = JSON.parse(readFileSync(path.join(repo, ".pi/pipe/config.json"), "utf8")) as { tickBudgetMs?: number };
+    return Number(raw.tickBudgetMs) || DEFAULT_CONFIG.tickBudgetMs;
+  } catch {
+    return DEFAULT_CONFIG.tickBudgetMs;
+  }
+}
 import type { Profile, Question, TickOutput } from "../shared/types.js";
 
 const HOME = fileURLToPath(new URL("../../", import.meta.url));
@@ -212,7 +222,7 @@ export default function (pi: PiApi) {
         const state = await loadState(runDir);
         const items = state.items.map((i) => i.id + ":" + i.status).join(" ") || "(planned yet?)";
         const ago = Math.round((Date.now() - (state.updatedAt || state.startedAt)) / 60_000);
-        const dead = stale(state, DEFAULT_CONFIG.tickBudgetMs);
+        const dead = stale(state, tickBudget(repo));
         const note = dead ? " · STALLED: no tick for " + ago + " min, resume or cancel it" : "";
         ctx.ui.notify(state.run + " [" + state.status + "] ticks=" + state.ticks + " · " + items + note, dead ? "warn" : "info");
         return;
@@ -227,7 +237,7 @@ export default function (pi: PiApi) {
           if (!state) continue;
           const live = state.items.filter((i) => !["done", "escalated", "blocked", "cancelled"].includes(i.status));
           const ago = Math.round((Date.now() - (state.updatedAt || state.startedAt)) / 60_000);
-          const note = state.status === "active" && ago > 10 ? " · STALLED " + ago + "min" : "";
+          const note = stale(state, tickBudget(repo)) ? " · STALLED " + ago + "min" : "";
           rows.push(state.run + " [" + state.status + "] ticks=" + state.ticks + note + " · " + (live.map((i) => i.id + ":" + i.status).join(" ") || "-"));
         }
         ctx.ui.notify(rows.join("\n") || "pipe: no runs in this project", rows.length > 0 ? "info" : "warn");
