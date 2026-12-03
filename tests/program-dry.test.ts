@@ -44,6 +44,8 @@ interface World {
   proofCalls: number;
   /** The spec's tests already pass with no implementation: a vacuous spec. */
   tsTestsPassEarly: boolean;
+  /** The requirement contradicts itself, and the spec says so in its own words. */
+  contradiction: boolean;
   /** Samples the proof stage may draw in one tick. */
   proofAttempts: number;
   /** Axioms the stub audit reports. */
@@ -143,6 +145,7 @@ function world(over: Partial<World> = {}): World {
     fixOnRetry: false,
     proofCalls: 0,
     tsTestsPassEarly: false,
+    contradiction: false,
     proofAttempts: 1,
     auditAxioms: "propext, Classical.choice, Quot.sound",
     reports: [],
@@ -254,7 +257,7 @@ async function run(code: string, w: World, action = "start", answer?: { id: stri
         return { id: "a1", status: "completed", value: { items: w.planItems.map((id) => ({ id, title: "add two " + id, files: files(id) })) } };
       }
       if (w.profile === "ts-code" && req.name?.startsWith("spec-")) {
-        return { id: "a2", status: "completed", value: { specFiles: ["test/" + req.name.slice("spec-".length) + ".test.ts"] } };
+        return { id: "a2", status: "completed", value: { specFiles: ["test/" + req.name.slice("spec-".length) + ".test.ts"], contradiction: w.contradiction } };
       }
       if (w.profile === "ts-code" && req.name?.startsWith("prover-")) {
         w.proverDone = true;
@@ -354,6 +357,15 @@ describe("ts-code pipeline", () => {
     const first = await run(code, w, "start");
     expect(first.report).toContain("only test files");
     expect(w.state.items.length).toBe(0);
+  });
+
+  it("asks a person when the requirement contradicts itself", async () => {
+    const code = await bundle();
+    const w = world({ profile: "ts-code", contradiction: true });
+    await settle(code, w);
+    // No test can detect a self-contradiction: the pipeline stops instead of picking a branch.
+    expect(w.state.questions.length).toBe(1);
+    expect(w.state.items[0]!.status).not.toBe("done");
   });
 
   it("refuses a spec whose tests already pass without the code", async () => {

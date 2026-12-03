@@ -1,7 +1,7 @@
 // One stage of one item. Every function here is pure dispatch: state in, state out, no scheduler.
 import type { Config } from "../../shared/config.js";
 import type { GateResult, Item, RunState, TickOutput } from "../../shared/types.js";
-import { runAgent, agentDown, allDone, answerQuestion, assumed, logAgent, relativePath, absorbQuestions, branchOf, checkAxioms, checkProbes, changeVerdict, changed, commit, digest, event, extractTheorems, findAxioms, findSorry, gateVars, hardRed, isLocalLean, layout, loadConfig, loadState, modified, move, openQuestions, overlaps, parseStatus, prompt, promptBody, q, readText, readyBatch, record, remote, remoteDir, repairClaims, reportLine, retryItem, rewritten, runGate, saveState, scanProof, selftest, sh, slug, specVerdict, stageGates, START, SLACK_MS, stepItem, tail, theoremNames, wireSpec, worktree, writeText } from "../runtime.js";
+import { runAgent, question, agentDown, allDone, answerQuestion, assumed, logAgent, relativePath, absorbQuestions, branchOf, checkAxioms, checkProbes, changeVerdict, changed, commit, digest, event, extractTheorems, findAxioms, findSorry, gateVars, hardRed, isLocalLean, layout, loadConfig, loadState, modified, move, openQuestions, overlaps, parseStatus, prompt, promptBody, q, readText, readyBatch, record, remote, remoteDir, repairClaims, reportLine, retryItem, rewritten, runGate, saveState, scanProof, selftest, sh, slug, specVerdict, stageGates, START, SLACK_MS, stepItem, tail, theoremNames, wireSpec, worktree, writeText } from "../runtime.js";
 
 /**
  * The TypeScript spec stage: tests are the specification. There is no probe, no anchors and no Lean
@@ -25,11 +25,13 @@ async function stageSpecTs(state: RunState, cfg: Config, home: string, item: Ite
       additionalProperties: false,
       properties: {
         specFiles: { type: "array", minItems: 1, items: { type: "string" } },
+        /** True when the requirement asks for two things that cannot both hold. Never guess a branch. */
+        contradiction: { type: "boolean" },
         questions: { type: "array", items: { type: "string" } },
       },
     },
   });
-  const value = result.value as { specFiles?: string[]; questions?: string[] } | undefined;
+  const value = result.value as { specFiles?: string[]; contradiction?: boolean; questions?: string[] } | undefined;
   if (result.status !== "completed" || !value?.specFiles?.length) {
     const down = agentDown(state, item, "spec", String(result.error ?? result.status));
     if (!down.charge) return { status: "progress", report: reportLine(state, item, down.error), questions: [], nextTick: true };
@@ -45,6 +47,9 @@ async function stageSpecTs(state: RunState, cfg: Config, home: string, item: Ite
   item.files = [...new Set([...named, ...item.files.filter((f) => named.includes(f))])].sort();
   const source = (await Promise.all(named.map((f) => readText(dir + "/" + f).catch(() => "")))).join("\n");
   const cases = (source.match(/\b(test|it)\s*\(/g) ?? []).length;
+  // Two independent signals: the agent says so, or its own file admits it. A spec that silently picks
+  // one branch of a self-contradiction merges a guess into main, and no test can see that.
+  const contradictory = value.contradiction === true || /contradict/i.test(source);
   // Tests that already pass prove nothing: the spec must be red before the implementation exists,
   // exactly like a Lean probe that compiles. One test run at spec time is the cheapest honest check.
   const before = await sh("cd " + q(dir) + " && " + cfg.commands.localTest, 300_000);
@@ -56,6 +61,10 @@ async function stageSpecTs(state: RunState, cfg: Config, home: string, item: Ite
     { name: "files_owned", risk: "soft", verdict: strays.length === 0 ? "green" : "red", detail: strays.join(", ") },
   ];
   record(item, gates);
+  if (contradictory) {
+    await question(state, item, "The requirement contradicts itself: " + item.title + ". Which reading is correct?", null);
+    return { status: "waiting_human", report: reportLine(state, item, "requirement contradicts itself, waiting for a person"), questions: openQuestions(state), nextTick: false };
+  }
   const blocked = await absorbQuestions(state, item, cfg, value.questions ?? []);
   const red = hardRed(gates);
   if (red) {
