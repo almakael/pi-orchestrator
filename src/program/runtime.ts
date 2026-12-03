@@ -109,6 +109,8 @@ export async function ensureWorktree(state: RunState, item: Item): Promise<{ ok:
   if (created.exitCode !== 0) return { ok: false, detail: tail(created.output) };
   // A fresh worktree would rebuild every dependency from source: Mathlib means hours. The packages
   // directory holds the already-fetched sources and their oleans, so share it with the main checkout.
+  // Only a Lean project has one: a TypeScript item must not grow a .lake directory it never uses.
+  if (!state.profile.startsWith("lean") && state.profile !== "equivalence") return { ok: true, detail: "worktree ready" };
   const packages = state.repo + "/.lake/packages";
   const shared = await sh("mkdir -p " + q(dir + "/.lake") + " && rm -rf " + q(dir + "/.lake/packages") + " && ln -s " + q(packages) + " " + q(dir + "/.lake/packages"), 30_000);
   return { ok: true, detail: shared.exitCode === 0 ? "worktree ready" : "worktree ready, packages not shared: " + tail(shared.output) };

@@ -5,7 +5,7 @@ import { agentDown, allDone, answerQuestion, assumed, logAgent, absorbQuestions,
 
 /** proof stage. */
 export async function stageProof(state: RunState, cfg: Config, home: string, item: Item): Promise<TickOutput> {
-  const tpl = await prompt(home, "prover");
+  const tpl = await prompt(home, cfg.profile === "ts-code" ? "prover-ts" : "prover");
   const specSource = (await Promise.all(item.files.map((f) => readText(worktree(state, item) + "/" + f).catch(() => "")))).join("\n");
   const result = await agents.run({
     task: promptBody(tpl, { requirement: state.requirement, item: item.title, spec: specSource.slice(0, 8000), failure: item.lastFailure ?? "", hint: item.hint ?? "" }),
@@ -48,6 +48,16 @@ export async function stageProof(state: RunState, cfg: Config, home: string, ite
     const atCommit = (await Promise.all(specFiles.map(async (f) => (await sh("git -C " + q(worktree(state, item)) + " show " + q(commit + ":" + f), 30_000)).output))).join("\n");
     const unchanged = digest(now) === item.digests.spec || digest(now) === digest(atCommit);
     gates.push({ name: "spec_unchanged", risk: "hard", verdict: unchanged ? "green" : "red", detail: unchanged ? "spec digest" : "spec differs from its commit" });
+  }
+  if (cfg.profile === "ts-code") {
+    // Tests are the specification: restoring them from the spec commit is the whole anti-tamper story.
+    const owned = JSON.parse(item.digests.specFiles ?? "[]") as string[];
+    if (owned.length > 0) {
+      const restored = await sh("git -C " + q(worktree(state, item)) + " checkout " + q(item.digests.specCommit ?? "HEAD") + " -- " + owned.map(q).join(" "), 60_000);
+      const now = (await Promise.all(owned.map((f) => readText(worktree(state, item) + "/" + f).catch(() => "")))).join("\n");
+      gates.push({ name: "spec_restored", risk: "hard", verdict: restored.exitCode === 0 ? "green" : "red", detail: tail(restored.output) });
+      gates.push({ name: "spec_unchanged", risk: "hard", verdict: digest(now) === item.digests.spec ? "green" : "red", detail: "tests digest" });
+    }
   }
   if (cfg.profile !== "ts-code") {
     const lean = item.files.filter((f) => f.endsWith(".lean"));

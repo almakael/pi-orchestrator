@@ -3,6 +3,69 @@ import type { Config } from "../../shared/config.js";
 import type { GateResult, Item, RunState, TickOutput } from "../../shared/types.js";
 import { agentDown, allDone, answerQuestion, assumed, logAgent, relativePath, absorbQuestions, branchOf, checkAxioms, checkProbes, changeVerdict, changed, commit, digest, event, extractTheorems, findAxioms, findSorry, gateVars, hardRed, isLocalLean, layout, loadConfig, loadState, modified, move, openQuestions, overlaps, parseStatus, prompt, promptBody, q, readText, readyBatch, record, remote, remoteDir, repairClaims, reportLine, retryItem, rewritten, runGate, saveState, scanProof, selftest, sh, slug, specVerdict, stageGates, START, SLACK_MS, stepItem, tail, theoremNames, wireSpec, worktree, writeText } from "../runtime.js";
 
+/**
+ * The TypeScript spec stage: tests are the specification. There is no probe, no anchors and no Lean
+ * wiring here — the item is owned by the test files it declares, and the proof stage may not touch them.
+ */
+async function stageSpecTs(state: RunState, cfg: Config, home: string, item: Item): Promise<TickOutput> {
+  const dir = worktree(state, item);
+  const tpl = await prompt(home, "spec-ts");
+  const result = await agents.run({
+    task: promptBody(tpl, { requirement: state.requirement, item: item.title, files: item.files.join(", "), hint: item.hint ?? "", failure: item.lastFailure ?? "" }),
+    name: "spec-" + item.id,
+    model: cfg.model.spec,
+    tools: ["read", "grep", "find", "ls", "write", "edit"],
+    writableRoots: [dir],
+    shell: "unconfined",
+    cwd: dir,
+    timeoutMs: cfg.agentTimeoutMs,
+    schema: {
+      type: "object",
+      required: ["specFiles"],
+      additionalProperties: false,
+      properties: {
+        specFiles: { type: "array", minItems: 1, items: { type: "string" } },
+        questions: { type: "array", items: { type: "string" } },
+      },
+    },
+  });
+  const value = result.value as { specFiles?: string[]; questions?: string[] } | undefined;
+  if (result.status !== "completed" || !value?.specFiles?.length) {
+    const down = agentDown(state, item, "spec", String(result.error ?? result.status));
+    if (!down.charge) return { status: "progress", report: reportLine(state, item, down.error), questions: [], nextTick: true };
+    move(state, item, "fail", "spec agent failed: " + (result.error ?? result.status));
+    return { status: "progress", report: reportLine(state, item, "spec agent failed"), questions: openQuestions(state), nextTick: item.status !== "escalated" };
+  }
+  item.transportRetries = 0;
+  const named = value.specFiles.map((f) => relativePath(dir, f)).filter((f): f is string => f !== null);
+  const strays = (await changed(state, item)).filter((f) => !named.includes(f));
+  if (strays.length > 0) {
+    await sh("git -C " + q(dir) + " checkout -- " + strays.map(q).join(" ") + " 2>/dev/null; git -C " + q(dir) + " clean -fdq -- " + strays.map(q).join(" "), 60_000);
+  }
+  item.files = [...new Set([...named, ...item.files.filter((f) => named.includes(f))])].sort();
+  const source = (await Promise.all(named.map((f) => readText(dir + "/" + f).catch(() => "")))).join("\n");
+  const cases = (source.match(/\b(test|it)\s*\(/g) ?? []).length;
+  const gates: GateResult[] = [
+    { name: "files_declared", risk: "hard", verdict: named.length === value.specFiles.length ? "green" : "red", detail: named.join(", ") },
+    { name: "files_budget", risk: "hard", verdict: item.files.length <= cfg.fileBudget.spec ? "green" : "red", detail: item.files.length + " file(s), budget " + cfg.fileBudget.spec },
+    { name: "tests_present", risk: "hard", verdict: cases >= 3 ? "green" : "red", detail: cases + " test case(s), need 3" },
+    { name: "files_owned", risk: "soft", verdict: strays.length === 0 ? "green" : "red", detail: strays.join(", ") },
+  ];
+  record(item, gates);
+  const blocked = await absorbQuestions(state, item, cfg, value.questions ?? []);
+  const red = hardRed(gates);
+  if (red) {
+    move(state, item, "fail", red.name + ": " + red.detail);
+    return { status: "progress", report: reportLine(state, item, "spec gate red: " + red.name), questions: openQuestions(state), nextTick: item.status !== "escalated" && !blocked };
+  }
+  const c = await commit(state, item, "spec(" + item.id + "): " + item.title);
+  item.digests.spec = digest(source);
+  item.digests.specCommit = c.sha;
+  item.digests.specFiles = JSON.stringify(named);
+  move(state, item, "advance");
+  return { status: "progress", report: reportLine(state, item, "spec green, " + cases + " test case(s)"), questions: [], nextTick: true };
+}
+
 interface Brief { hypothesis: string; anchors: string[] }
 
 /**
@@ -66,6 +129,7 @@ export async function stageSpec(state: RunState, cfg: Config, home: string, item
   } else if (cfg.hypothesis.enabled && item.digests.hypothesisAnchors) {
     anchorsRequired = JSON.parse(item.digests.hypothesisAnchors) as string[];
   }
+  if (cfg.profile === "ts-code") return stageSpecTs(state, cfg, home, item);
   const tpl = await prompt(home, "spec");
   const result = await agents.run({
     task: promptBody(tpl, { requirement: state.requirement, item: item.title, files: item.files.join(", "), category: cfg.profile, hint: item.hint ?? "", failure: item.lastFailure ?? "", hypothesis: anchorsRequired.length > 0 ? "Hypothesis: " + item.digests.hypothesis + "\nAnchors that must appear verbatim in the anchors file:\n" + anchorsRequired.map((a) => "  " + a).join("\n") : "none" }),
