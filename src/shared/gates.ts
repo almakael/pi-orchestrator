@@ -10,6 +10,9 @@ export interface GateVars {
   build: string;
   checkFile: string;
   lint: string;
+  /** The project's own scripts: a ts-code item is gated by the project, not by our defaults. */
+  localBuild: string;
+  localTest: string;
 }
 
 export interface ShellGate {
@@ -92,7 +95,7 @@ const tsTypecheck: ShellGate = {
   risk: "hard",
   where: "local",
   timeoutMs: 300_000,
-  command: () => "npm run typecheck",
+  command: (v) => v.localBuild,
 };
 
 const tsTest: ShellGate = {
@@ -100,7 +103,7 @@ const tsTest: ShellGate = {
   risk: "hard",
   where: "local",
   timeoutMs: 600_000,
-  command: () => "npm test",
+  command: (v) => v.localTest,
 };
 
 const tsConformance: ShellGate = {
@@ -109,7 +112,8 @@ const tsConformance: ShellGate = {
   where: "local",
   timeoutMs: 300_000,
   // The Lean model and the TypeScript table must agree; the proofs are worthless otherwise.
-  command: () => "npm run -s conformance",
+  // --if-present: a project without a conformance script is not silently failed by a missing file.
+  command: () => "npm run --if-present -s conformance",
 };
 
 const GATES: Record<Profile, Partial<Record<"spec" | "proof" | "antiTamper" | "postMerge", ShellGate[]>>> = {

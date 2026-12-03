@@ -161,6 +161,8 @@ export function gateVars(state: RunState, item: Item, cfg: Config): GateVars {
     probeFile: files.probe ?? "",
     build: cfg.commands.build,
     checkFile: cfg.commands.checkFile,
+    localBuild: cfg.commands.localBuild,
+    localTest: cfg.commands.localTest,
     lint: cfg.commands.lint,
   };
 }
