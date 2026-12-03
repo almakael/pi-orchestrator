@@ -184,6 +184,14 @@ export function judgeProbe(result: ShellResult): Verdict {
   return { verdict: "green", detail: "probe rejected the statement" };
 }
 
+/** A test run that reports zero passes proved nothing, whatever its exit code said. */
+export function testsRan(output: string): { verdict: "green" | "red"; detail: string } {
+  const counted = /pass (\d+)/.exec(output);
+  const ran = counted ? Number(counted[1]) : null;
+  if (ran === null) return { verdict: "green", detail: "no test count in the output" };
+  return { verdict: ran === 0 ? "red" : "green", detail: ran + " test(s) ran" };
+}
+
 export function tail(output: string, lines = 8): string {
   return output.trimEnd().split("\n").slice(-lines).join("\n").slice(-1500);
 }

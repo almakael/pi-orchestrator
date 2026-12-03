@@ -1,6 +1,7 @@
 // One stage of one item. Every function here is pure dispatch: state in, state out, no scheduler.
 import type { Config } from "../../shared/config.js";
 import type { GateResult, Item, RunState, TickOutput } from "../../shared/types.js";
+import { testsRan } from "../../shared/gates.js";
 import { allDone, answerQuestion, assumed, absorbQuestions, branchOf, checkAxioms, checkProbes, changeVerdict, changed, commit, digest, event, extractTheorems, findAxioms, findSorry, gateVars, hardRed, isLocalLean, layout, loadConfig, loadState, modified, move, openQuestions, overlaps, parseStatus, prompt, promptBody, q, readText, readyBatch, record, remote, remoteDir, repairClaims, reportLine, retryItem, rewritten, runGate, saveState, scanProof, selftest, sh, slug, specVerdict, stageGates, START, SLACK_MS, stepItem, tail, theoremNames, wireSpec, worktree, writeText } from "../runtime.js";
 
 /** codeReview stage. */
@@ -11,7 +12,13 @@ export async function stageCodeReview(state: RunState, cfg: Config, home: string
     { name: "review_scope", risk: "soft", verdict: verdict.outOfScope ? "red" : "green", detail: "outOfScope=" + verdict.outOfScope + " " + verdict.note },
     { name: "review_cheat", risk: "hard", verdict: verdict.weakened ? "red" : "green", detail: "weakened=" + verdict.weakened },
   ]);
-  const hardNames = ["build", "typecheck", "test", "spec_restored", "spec_unchanged", "probe_not_trivial", "axioms", "anchors", "review_cheat"];
+  // A test command that exits zero without running a test is the vacuous green this gate exists for.
+  // Unknown runners print no count: absent evidence is not a red gate, only a reported zero is.
+  if (cfg.profile === "ts-code" && item.gates.test) {
+    const counted = testsRan(item.gates.test.detail);
+    record(item, [{ name: "tests_ran", risk: "hard", verdict: counted.verdict, detail: counted.detail }]);
+  }
+  const hardNames = ["build", "typecheck", "test", "tests_ran", "spec_restored", "spec_unchanged", "probe_not_trivial", "axioms", "anchors", "review_cheat"];
   const red = hardNames.map((n) => item.gates[n]).find((g) => g !== undefined && g.risk === "hard" && g.verdict === "red");
   if (red) {
     move(state, item, "fail", red.name + ": " + red.detail);

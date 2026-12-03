@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { NO_SHELL_GATES, judgeProbe, judgeShell, shellGates, tail } from "../src/shared/gates.js";
+import { NO_SHELL_GATES, judgeProbe, judgeShell, shellGates, tail, testsRan } from "../src/shared/gates.js";
 import { PROFILES } from "../src/shared/types.js";
 
 describe("judgeShell", () => {
@@ -71,6 +71,22 @@ describe("conformance gate", () => {
   it("is declared for every stage of the self-improvement profile", () => {
     expect(shellGates("ts-code", "proof").map((g) => g.name)).toContain("conformance");
     expect(shellGates("ts-code", "postMerge").map((g) => g.name)).toContain("conformance");
+  });
+
+  it("follows the project's own scripts and tolerates a missing conformance script", () => {
+    const vars = { repo: "/r", specFiles: [], proofFiles: [], anchors: "", probeFile: "", build: "lake build", checkFile: "x", lint: "y", localBuild: "npm run -s typecheck", localTest: "npm test" };
+    const byName = Object.fromEntries(shellGates("ts-code", "proof").map((g) => [g.name, g.command(vars)]));
+    expect(byName.typecheck).toBe("npm run -s typecheck");
+    expect(byName.conformance).toContain("--if-present");
+    expect(shellGates("ts-code", "antiTamper").find((g) => g.name === "test")!.command(vars)).toBe("npm test");
+  });
+});
+
+describe("testsRan", () => {
+  it("is red only when the runner reports zero passes", () => {
+    expect(testsRan("ℹ tests 0\nℹ pass 0\nℹ fail 0").verdict).toBe("red");
+    expect(testsRan("ℹ pass 15").verdict).toBe("green");
+    expect(testsRan("ok 3 tests").detail).toBe("no test count in the output");
   });
 });
 
