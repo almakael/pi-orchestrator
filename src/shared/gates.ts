@@ -136,7 +136,7 @@ export const NO_SHELL_GATES: Record<Profile, Partial<Record<"spec" | "proof" | "
   "lean-proof": {},
   "lean-research": {},
   equivalence: { spec: "the spec stage is the prover's own statement check, no shell command is defined for it" },
-  "ts-code": { spec: "spec work is checked by pure gates: statements, probe, axioms, declared files" },
+  "ts-code": { spec: "a ts-code spec is checked by pure gates: declared files, budget, at least three test cases" },
 };
 
 export function shellGates(profile: Profile, stage: "spec" | "proof" | "antiTamper" | "postMerge"): ShellGate[] {
