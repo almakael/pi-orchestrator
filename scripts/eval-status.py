@@ -13,8 +13,9 @@ status = state.get("status")
 items = state.get("items") or []
 if status in ("done", "failed", "cancelled"):
     print(status)
-elif items and all(i.get("status") in TERMINAL for i in items):
-    # The run stays "active" while an item waits for a person; the item is what decided.
+elif items and all(i.get("status") in TERMINAL or i.get("blockedBy") for i in items):
+    # The run stays "active" while an item waits for a person; the item is what decided. An item parked
+    # on a question keeps its stage name in "status", so the question is the parked signal, not the stage.
     print("settled")
 else:
     print("running")
