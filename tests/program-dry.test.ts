@@ -44,7 +44,7 @@ interface World {
   proofCalls: number;
   /** The spec's tests already pass with no implementation: a vacuous spec. */
   tsTestsPassEarly: boolean;
-  /** The requirement contradicts itself, and the spec says so in its own words. */
+  /** The spec's own file admits the requirement contradicts itself. */
   contradiction: boolean;
   /** Samples the proof stage may draw in one tick. */
   proofAttempts: number;
@@ -257,7 +257,7 @@ async function run(code: string, w: World, action = "start", answer?: { id: stri
         return { id: "a1", status: "completed", value: { items: w.planItems.map((id) => ({ id, title: "add two " + id, files: files(id) })) } };
       }
       if (w.profile === "ts-code" && req.name?.startsWith("spec-")) {
-        return { id: "a2", status: "completed", value: { specFiles: ["test/" + req.name.slice("spec-".length) + ".test.ts"], contradiction: w.contradiction } };
+        return { id: "a2", status: "completed", value: { specFiles: ["test/" + req.name.slice("spec-".length) + ".test.ts"] } };
       }
       if (w.profile === "ts-code" && req.name?.startsWith("prover-")) {
         w.proverDone = true;
@@ -362,6 +362,14 @@ describe("ts-code pipeline", () => {
   it("asks a person when the requirement contradicts itself", async () => {
     const code = await bundle();
     const w = world({ profile: "ts-code", contradiction: true });
+    // The agent writes the admission itself; the pipeline reads the file, not a self-report.
+    w.files.set("/repo/.pi/pipe/work/r-1/t1/test/t1.test.ts", [
+      "// Two clauses contradict each other; this suite picks one reading.",
+      "test(\"a\", () => {});",
+      "test(\"b\", () => {});",
+      "test(\"c\", () => {});",
+      "",
+    ].join("\n"));
     await settle(code, w);
     // No test can detect a self-contradiction: the pipeline stops instead of picking a branch.
     expect(w.state.questions.length).toBe(1);
