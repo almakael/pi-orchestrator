@@ -30,6 +30,8 @@ interface World {
   concurrency: number;
   /** Files of the item already exist on the base branch, so git reports them modified, not new. */
   trackedSpecs: boolean;
+  /** The main checkout is dirty in the item's own files: an agent escaped its worktree. */
+  mainDirty: boolean;
   /** The spec agent also writes a helper module that it never declared. */
   extraSpecFile: boolean;
   /** Extra line smuggled into the proof file by the prover. */
@@ -134,6 +136,7 @@ function world(over: Partial<World> = {}): World {
     planItems: ["t1"],
     concurrency: 1,
     trackedSpecs: false,
+    mainDirty: false,
     extraSpecFile: false,
     cheat: "",
     wrongTheorem: false,
@@ -191,6 +194,10 @@ function shell(w: World, command: string): { exitCode: number; output: string } 
     return { exitCode: 1, output: "error: pathspec did not match" };
   }
   if (is("ls-files")) return { exitCode: 0, output: "" };
+  if (is("status --porcelain") && !is("work/r-1")) {
+    // The main checkout, not an item worktree: an agent left an edit in a file the item also owns.
+    return { exitCode: 0, output: w.mainDirty ? " M Spec/" + (w.planItems[0] ?? "t1") + ".lean\n" : "" };
+  }
   if (is("status --porcelain")) {
     const id = /work\/r-1\/([^/'"]+)/.exec(command)?.[1] ?? "t1";
     const files = ["Spec/" + id + ".lean", "Spec/" + id + ".Probe.lean", "Spec/" + id + ".Anchors.lean", "Proo/" + id + ".lean", "Check-" + id + ".lean"];
@@ -403,6 +410,15 @@ describe("pipeline program", () => {
       return seen;
     };
     expect(await trace()).toEqual(await trace());
+  });
+
+  it("restores the item's own files in the main checkout before merging", async () => {
+    const code = await bundle();
+    const w = world({ mainDirty: true });
+    await settle(code, w);
+    // The merge would be refused for a file the item owns; the branch version is the one that ships.
+    expect(w.commands.some((c) => c.includes("checkout --") && c.includes("t1"))).toBe(true);
+    expect(w.state.items[0]!.gates.repo_dirty_restored).toBeDefined();
   });
 
   it("waits out a concurrent merge instead of calling it a conflict", async () => {

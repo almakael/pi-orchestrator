@@ -33,6 +33,14 @@ export async function stageMerge(state: RunState, cfg: Config, home: string, ite
   const vars = gateVars(state, item, cfg);
   const repo = state.repo;
   // -c identity: a bare repo or a fresh server has no user.name, and merge refuses to commit without it.
+  // An agent with an unconfined shell can leave its own edits in the main checkout; git then refuses
+  // the merge for files the merge would overwrite. Those files are the item's own, so the branch wins.
+  const dirt = parseStatus((await sh("git -C " + q(repo) + " status --porcelain -uall", 60_000)).output);
+  const restore = dirt.filter((f) => item.files.includes(f));
+  if (restore.length > 0) {
+    await sh("git -C " + q(repo) + " checkout -- " + restore.map(q).join(" ") + " 2>/dev/null; git -C " + q(repo) + " clean -fdq -- " + restore.map(q).join(" "), 60_000);
+    record(item, [{ name: "repo_dirty_restored", risk: "soft", verdict: "green", detail: restore.join(", ") }]);
+  }
   const mergeCmd = "git -C " + q(repo) + " -c user.name=pi-orchestrator -c user.email=pipe@localhost merge --no-ff -q -m "
     + q("merge " + branchOf(state, item) + " (" + item.id + ")") + " " + q(branchOf(state, item));
   // Two runs may merge at the same moment: git refuses with index.lock, which is a wait, not a conflict.
