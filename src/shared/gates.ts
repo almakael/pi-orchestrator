@@ -71,7 +71,10 @@ const lintGate: ShellGate = {
   risk: "soft",
   where: "remote",
   timeoutMs: 120_000,
-  command: (v) => (v.proofFiles.length === 0 ? "true" : v.lint + " --check " + quote(v.proofFiles)),
+  // A formatter that is not installed is not a finding: the gate says so instead of failing forever.
+  // The tool stays in the config so installing it turns the check on with no code change.
+  command: (v) =>
+    v.proofFiles.length === 0 ? "true" : "command -v " + v.lint.split(" ")[0] + " >/dev/null || { echo 'skipped: " + v.lint + " is not installed'; exit 0; }; " + v.lint + " --check " + quote(v.proofFiles),
 };
 
 const fullBuild: ShellGate = {

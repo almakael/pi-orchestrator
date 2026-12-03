@@ -59,6 +59,12 @@ Measured after three fixes, each of which showed up as 3–4 extra ticks per tas
 - the contradiction signal is the spec's own words, not an agent answer. Asked directly, the spec
   agent called eight ordinary tasks out of ten self-contradictory.
 
+### Lean (fixture `lean-demo`)
+
+`6 ∣ n³ − n`: done in 9 ticks, 331 s, every hard gate green — `proof_typecheck`, `no_tamper`,
+`statements_proven` (1 statement), `axioms` (4 theorems clean), `build`, plus `spec_restored` and
+`spec_unchanged`. Lean is five times slower than a ts task because each attempt pays a `lake` build.
+
 Earlier baselines, for comparison: 9 ticks / 60–91 s with `files_foreign` and tests-only-plan
 gates; before those, `sumarray` needed 13 ticks and `median` 16, because the planner split an
 implementation from its tests and the second item fought the first.
