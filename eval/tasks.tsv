@@ -1,0 +1,4 @@
+# id	requirement	check (run in the item's repo after the run)
+sum	Add a function sum(a: number, b: number): number to src/math.ts that returns a + b, with tests covering negative operands.	npm test >/dev/null 2>&1 && grep -q 'export function sum' src/math.ts
+clamp	Add a function clamp(x: number, lo: number, hi: number): number to src/math.ts that keeps x inside [lo, hi], with tests for below, inside and above the range.	npm test >/dev/null 2>&1 && grep -q 'export function clamp' src/math.ts
+sign	Add a function sign(n: number): number to src/math.ts returning -1, 0 or 1, with tests for negative, zero and positive input.	npm test >/dev/null 2>&1 && grep -q 'export function sign' src/math.ts

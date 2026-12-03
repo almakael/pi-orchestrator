@@ -1,0 +1,14 @@
+{
+  "profile": "ts-code",
+  "baseRef": "main",
+  "concurrency": 2,
+  "tickBudgetMs": 300000,
+  "agentTimeoutMs": 240000,
+  "commands": {
+    "build": "lake build",
+    "checkFile": "lake env lean",
+    "lint": "lean-fmt",
+    "localBuild": "npm run -s typecheck",
+    "localTest": "npm test"
+  }
+}
