@@ -54,7 +54,9 @@ export async function stageMerge(state: RunState, cfg: Config, home: string, ite
     const conflicts = await sh("git -C " + q(repo) + " diff --name-only --diff-filter=U", 30_000);
     await sh("git -C " + q(repo) + " merge --abort", 60_000);
     const files = conflicts.output.trim().split("\n").filter(Boolean).slice(0, 3).join(", ");
-    move(state, item, "fail", files ? "merge conflict: " + files : "merge conflict");
+    // When no file is unmerged, git refused for another reason: its own words are the only evidence.
+    const why = tail(merged.output, 3).replace(/\s+/g, " ").slice(0, 200);
+    move(state, item, "fail", files ? "merge conflict: " + files : "merge refused: " + why);
     return { status: "progress", report: reportLine(state, item, "merge conflict"), questions: openQuestions(state), nextTick: item.status !== "escalated" };
   }
   state.merge.mergedInto = state.baseRef;
