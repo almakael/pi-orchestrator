@@ -305,6 +305,9 @@ describe("ts-code pipeline", () => {
     expect(gates.filter((g) => /probe|axiom|statement|anchor/.test(g))).toEqual([]);
     expect(w.state.items[0]!.files).toEqual(["test/t1.test.ts", "src/math.ts"]);
     expect(w.state.merge.mergedInto).toBe("main");
+    // The commit stages the item's own files: a gate that litters the tree cannot bury the diff.
+    expect(w.commands.some((c) => c.includes("git add -A --") && c.includes("test/t1.test.ts"))).toBe(true);
+    expect(w.commands.some((c) => /git add -A$/.test(c))).toBe(false);
   });
 
   it("refuses a spec with fewer than three test cases", async () => {

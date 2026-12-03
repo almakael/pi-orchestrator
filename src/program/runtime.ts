@@ -253,7 +253,10 @@ export async function question(state: RunState, item: Item, text: string, fallba
 
 export async function commit(state: RunState, item: Item, message: string): Promise<{ ok: boolean; sha: string; detail: string }> {
   const dir = worktree(state, item);
-  await sh("git -C " + q(dir) + " add -A", 60_000);
+  // Only what the item owns: a gate that leaves build artifacts (a Lean IR dump, a dist folder) must
+  // not smuggle them into the branch, where they would bury the real diff in the merge review.
+  const owned = item.files.length > 0 ? "git add -A -- " + item.files.map(q).join(" ") : "git add -A";
+  await sh("git -C " + q(dir) + " " + owned, 60_000);
   const c = await sh("git -C " + q(dir) + " -c user.name=pi-orchestrator -c user.email=pipe@localhost commit -q -m " + q(message), 60_000);
   const sha = await sh("git -C " + q(dir) + " rev-parse HEAD", 15_000);
   return { ok: c.exitCode === 0, sha: sha.output.trim(), detail: tail(c.output) };
