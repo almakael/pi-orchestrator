@@ -117,6 +117,9 @@ async function scout(state: RunState, cfg: Config, home: string, item: Item): Pr
 
 /** spec stage. */
 export async function stageSpec(state: RunState, cfg: Config, home: string, item: Item): Promise<TickOutput> {
+  // The scout hunts for compilable Lean anchors; a TypeScript item has none, so it would spend minutes
+  // of shell exploration to produce nothing.
+  if (cfg.profile === "ts-code") return stageSpecTs(state, cfg, home, item);
   // A numeric scout runs first and leaves anchors the spec must carry; it never writes to the repo.
   let anchorsRequired: string[] = [];
   if (cfg.hypothesis.enabled && !item.digests.hypothesis) {
@@ -129,7 +132,6 @@ export async function stageSpec(state: RunState, cfg: Config, home: string, item
   } else if (cfg.hypothesis.enabled && item.digests.hypothesisAnchors) {
     anchorsRequired = JSON.parse(item.digests.hypothesisAnchors) as string[];
   }
-  if (cfg.profile === "ts-code") return stageSpecTs(state, cfg, home, item);
   const tpl = await prompt(home, "spec");
   const result = await agents.run({
     task: promptBody(tpl, { requirement: state.requirement, item: item.title, files: item.files.join(", "), category: cfg.profile, hint: item.hint ?? "", failure: item.lastFailure ?? "", hypothesis: anchorsRequired.length > 0 ? "Hypothesis: " + item.digests.hypothesis + "\nAnchors that must appear verbatim in the anchors file:\n" + anchorsRequired.map((a) => "  " + a).join("\n") : "none" }),
