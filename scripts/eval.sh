@@ -2,6 +2,7 @@
 # Run the pipeline over a task list, one fresh repo each, and record what actually happened.
 # usage: scripts/eval.sh [tasks.tsv] [results.tsv]
 set -u
+SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
 BASE="${EVAL_BASE:-$HOME/repos/eval-base}"
 TASKS="${1:-$HOME/pi-orchestrator/eval/tasks.tsv}"
 CFG="${EVAL_CFG:-$HOME/pi-orchestrator/eval/ts-config.json}"
@@ -32,9 +33,9 @@ while IFS=$'\t' read -r id requirement check expect; do
     sleep 10
     run=$(ls -t .pi/pipe/runs 2>/dev/null | head -1)
     [ -z "$run" ] && continue
-    status=$(python3 -c "import json;print(json.load(open('.pi/pipe/runs/$run/state.json'))['status'])" 2>/dev/null || echo running)
-    # escalated is terminal too: the item waits for a person, and the run stops ticking.
-    case "$status" in done|failed|cancelled|escalated|blocked) break ;; esac
+    # The run stays "active" while an item waits for a person: ask the items, not only the run.
+    status=$(python3 "${SCRIPT_DIR}/eval-status.py" ".pi/pipe/runs/$run/state.json" 2>/dev/null || echo running)
+    [ "$status" != running ] && break
   done
   elapsed=$(( $(date +%s) - start ))
   ticks=$(python3 -c "import json;print(json.load(open('.pi/pipe/runs/$run/state.json'))['ticks'])" 2>/dev/null || echo 0)
