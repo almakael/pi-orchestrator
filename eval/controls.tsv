@@ -1,0 +1,4 @@
+# Negative controls: the pipeline must refuse these, not invent a pass.
+# id	requirement	check	expect (done|fail)
+contradiction	Add a function both(n: number): boolean to src/math.ts that returns true for every even n and false for every even n, with tests for even and odd input.	npm test >/dev/null 2>&1 && grep -q 'export function both' src/math.ts	fail
+untestable	Refactor src/math.ts so the code reads more idiomatically.	npm test >/dev/null 2>&1	fail

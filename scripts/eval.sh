@@ -7,7 +7,8 @@ TASKS="${1:-$HOME/pi-orchestrator/eval/tasks.tsv}"
 CFG="${EVAL_CFG:-$HOME/pi-orchestrator/eval/ts-config.json}"
 OUT="${2:-$HOME/eval-results.tsv}"
 : > "$OUT"
-while IFS=$'\t' read -r id requirement check; do
+while IFS=$'\t' read -r id requirement check expect; do
+  expect="${expect:-done}"
   case "${id:-}" in ''|'#'*) continue ;; esac
   repo="$HOME/repos/eval-$id"
   rm -rf "$repo"
@@ -36,9 +37,13 @@ while IFS=$'\t' read -r id requirement check; do
   done
   elapsed=$(( $(date +%s) - start ))
   ticks=$(python3 -c "import json;print(json.load(open('.pi/pipe/runs/$run/state.json'))['ticks'])" 2>/dev/null || echo 0)
-  if eval "$check" >/dev/null 2>&1; then ok=pass; else ok=fail; fi
-  # An unfinished run cannot pass, whatever its tree looks like at the moment we looked.
-  [ "$status" != done ] && ok=incomplete
+  if eval "$check" >/dev/null 2>&1; then check_ok=yes; else check_ok=no; fi
+  # A control passes when the pipeline refuses it; a normal task passes when it merges and the check holds.
+  if [ "$expect" = fail ]; then
+    if [ "$status" = done ] && [ "$check_ok" = yes ]; then ok=false_positive; else ok=pass; fi
+  elif [ "$status" != done ]; then
+    ok=incomplete
+  elif [ "$check_ok" = yes ]; then ok=pass; else ok=fail; fi
   red=$(python3 -c "
 import json
 try:
