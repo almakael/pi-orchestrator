@@ -59,6 +59,13 @@ async function stageSpecTs(state: RunState, cfg: Config, home: string, item: Ite
     return { status: "progress", report: reportLine(state, item, "spec gate red: " + red.name), questions: openQuestions(state), nextTick: item.status !== "escalated" && !blocked };
   }
   const c = await commit(state, item, "spec(" + item.id + "): " + item.title);
+  // A commit that did not happen leaves HEAD at the base branch: the proof stage would then "restore"
+  // the untouched base file and call the spec tampered. Fail here, where the cause is still visible.
+  if (!c.ok) {
+    record(item, [{ name: "spec_committed", risk: "hard", verdict: "red", detail: c.detail || "git commit did nothing" }]);
+    move(state, item, "fail", "spec commit failed: " + (c.detail || "nothing to commit"));
+    return { status: "progress", report: reportLine(state, item, "spec commit failed"), questions: openQuestions(state), nextTick: item.status !== "escalated" };
+  }
   item.digests.spec = digest(source);
   item.digests.specCommit = c.sha;
   item.digests.specFiles = JSON.stringify(named);
