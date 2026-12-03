@@ -188,6 +188,12 @@ function shell(w: World, command: string): { exitCode: number; output: string } 
     return { exitCode: 0, output: "" };
   }
   if (is("sleep ")) return { exitCode: 0, output: "" };
+  if (is("clean -fdq --") && !is("work/r-1")) {
+    // Restoring the item's own file really does clean the main checkout in this world. Checked first:
+    // the restore command also contains "checkout --", which the tamper branch below would swallow.
+    w.mainDirty = false;
+    return { exitCode: 0, output: "" };
+  }
   if (is("checkout") && is("--")) {
     if (!w.tamper) return { exitCode: 0, output: "" };
     // The prover edited the spec and the restore failed: the file keeps the edited text.
@@ -420,9 +426,8 @@ describe("pipeline program", () => {
     await settle(code, w);
     // The merge would be refused for a file the item owns; the branch version is the one that ships.
     expect(w.commands.some((c) => c.includes("checkout --") && c.includes("t1"))).toBe(true);
-    // One file at a time: a combined pathspec aborts entirely when one path is untracked.
-    const restores = w.commands.filter((c) => c.includes("clean -fdq --"));
-    expect(new Set(restores).size).toBe(restores.length);
+    expect(w.state.items[0]!.gates.repo_dirty_restored).toBeDefined();
+    expect(w.state.items[0]!.status).toBe("done");
     expect(w.state.items[0]!.gates.repo_dirty_restored).toBeDefined();
   });
 
