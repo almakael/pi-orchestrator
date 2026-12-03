@@ -8,6 +8,9 @@ Repository: {{ repo }}
 Return 1-8 items. Each item is one independently mergeable unit that owns a disjoint set of files.
 Rules:
 - items must not share files; if two edits would touch one file, merge them into one item.
+- One deliverable is one item. A requirement that asks for three independent functions is three
+  items, because parallel items finish in the time of the slowest one. Shared files are the only
+  reason to merge; "they are related" is not.
 - one claim is one item: a definition, its statement, its proof, its check file and the import wiring
   belong to the same item. Splitting them gives several items that own Spec/<Name>.lean and fight each other.
 - id: short ascii slug (a-z0-9_-), stable, no spaces.
