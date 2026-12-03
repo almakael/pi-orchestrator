@@ -26,7 +26,8 @@ while IFS=$'\t' read -r id requirement check; do
   tmux send-keys -t ev "/pipe new $requirement" Enter
   run=""
   status=running
-  for _ in $(seq 1 60); do
+  # 20 minutes: a task that needs more is a finding, not a flake to be cut short.
+  for _ in $(seq 1 120); do
     sleep 10
     run=$(ls -t .pi/pipe/runs 2>/dev/null | head -1)
     [ -z "$run" ] && continue
@@ -36,7 +37,17 @@ while IFS=$'\t' read -r id requirement check; do
   elapsed=$(( $(date +%s) - start ))
   ticks=$(python3 -c "import json;print(json.load(open('.pi/pipe/runs/$run/state.json'))['ticks'])" 2>/dev/null || echo 0)
   if eval "$check" >/dev/null 2>&1; then ok=pass; else ok=fail; fi
-  printf '%s\t%s\t%s\t%s\t%s\n' "$id" "$ok" "$status" "$ticks" "$elapsed" >> "$OUT"
+  # An unfinished run cannot pass, whatever its tree looks like at the moment we looked.
+  [ "$status" != done ] && ok=incomplete
+  red=$(python3 -c "
+import json
+try:
+    d = json.load(open('.pi/pipe/runs/$run/state.json'))
+    print(','.join(k for k, v in d['items'][0]['gates'].items() if v['verdict'] == 'red') or '-')
+except Exception:
+    print('-')
+" 2>/dev/null || echo -)
+  printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$id" "$ok" "$status" "$ticks" "$elapsed" "$red" >> "$OUT"
   echo "$id $ok $status ticks=$ticks ${elapsed}s"
   tmux kill-session -t ev 2>/dev/null
 done < "$TASKS"
