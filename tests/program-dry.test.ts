@@ -36,6 +36,12 @@ interface World {
   cheat: string;
   /** The prover closes a different statement than the spec declared. */
   wrongTheorem: boolean;
+  /** A retried prover gets it right: the second sample closes the declared statement. */
+  fixOnRetry: boolean;
+  /** How many times the prover agent ran. */
+  proofCalls: number;
+  /** Samples the proof stage may draw in one tick. */
+  proofAttempts: number;
   /** Axioms the stub audit reports. */
   auditAxioms: string;
   /** Every report the program produced, in order. */
@@ -95,7 +101,7 @@ function world(over: Partial<World> = {}): World {
     files: new Map([
       ["/repo/.pi/pipe/config.json", JSON.stringify(ts
         ? { profile: "ts-code", concurrency: over.concurrency ?? 1, tickBudgetMs: 600000, agentTimeoutMs: 300000, commands: { build: "x", checkFile: "y", lint: "z", localBuild: "npm run -s typecheck", localTest: "npm test" } }
-        : { concurrency: over.concurrency ?? 1, tickBudgetMs: 600000, agentTimeoutMs: 300000, hypothesis: { enabled: over.hypothesis ?? false } })],
+        : { concurrency: over.concurrency ?? 1, tickBudgetMs: 600000, agentTimeoutMs: 300000, proofAttempts: over.proofAttempts ?? 1, hypothesis: { enabled: over.hypothesis ?? false } })],
       ...(ts ? [["/repo/.pi/pipe/work/r-1/t1/test/t1.test.ts", "import { test } from \"node:test\";\n" + [1, 2, 3, 4].map((n) => "test(\"case " + n + "\", () => {});\n").join("")] as [string, string]] : []),
       [STATE_PATH, JSON.stringify(state)],
       ...readdirSync(new URL("../prompts/", import.meta.url)).map((name): [string, string] => [
@@ -129,6 +135,9 @@ function world(over: Partial<World> = {}): World {
     extraSpecFile: false,
     cheat: "",
     wrongTheorem: false,
+    fixOnRetry: false,
+    proofCalls: 0,
+    proofAttempts: 1,
     auditAxioms: "propext, Classical.choice, Quot.sound",
     reports: [],
     absoluteSpecPaths: false,
@@ -238,6 +247,11 @@ async function run(code: string, w: World, action = "start", answer?: { id: stri
       if (req.name?.startsWith("hypothesis-")) return { id: "a6", status: "completed", value: { hypothesis: "the sum is two", anchors: ["#guard (0 + 2) = 2"] } };
       if (req.name?.startsWith("review-spec-")) return { id: "a4", status: "completed", value: { verdict: "accept", note: "faithful" } };
       if (req.name?.startsWith("review-code-")) return { id: "a5", status: "completed", value: { outOfScope: false, weakened: false } };
+      if (w.fixOnRetry && w.proofCalls >= 1 && w.wrongTheorem) {
+        w.wrongTheorem = false;
+        for (const id of w.planItems) w.files.set("/repo/.pi/pipe/work/r-1/" + id + "/Proo/" + id + ".lean", "theorem add_zero_" + id + " : (0 : Nat) + 2 = 2 := by simp\n");
+      }
+      w.proofCalls += 1;
       return { id: "a3", status: "completed", text: "proved" };
     },
   };
@@ -255,6 +269,24 @@ const tick = async (code: string, w: World, action = "tick") => {
   w.state = stateOf(w);
   return out;
 };
+
+describe("proof attempts", () => {
+  it("draws a second sample in the same tick instead of spending a whole tick on a red gate", async () => {
+    const code = await bundle();
+    const w = world({ wrongTheorem: true, fixOnRetry: true, proofAttempts: 2 });
+    await settle(code, w);
+    expect(w.proofCalls).toBe(2);
+    expect(w.state.items[0]!.status).toBe("done");
+  });
+
+  it("still fails once the attempts run out", async () => {
+    const code = await bundle();
+    const w = world({ wrongTheorem: true, proofAttempts: 2 });
+    await settle(code, w);
+    expect(w.proofCalls).toBe(2);
+    expect(w.state.items[0]!.status).not.toBe("done");
+  });
+});
 
 describe("ts-code pipeline", () => {
   it("runs tests-as-spec to merge with no Lean artifact and no scout", async () => {

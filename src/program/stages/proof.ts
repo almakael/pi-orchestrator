@@ -91,9 +91,21 @@ export async function stageProof(state: RunState, cfg: Config, home: string, ite
   record(item, gates);
   const red = hardRed(gates);
   if (red) {
+    // A second sample in the same tick costs one agent run; a red gate that goes back to the scheduler
+    // costs the whole tick plus an escalation slot. Reset the tree and try again while attempts remain.
+    const tried = Number(item.digests.proofTries ?? "0") + 1;
+    item.digests.proofTries = String(tried);
+    if (tried < cfg.proofAttempts) {
+      const dir = q(worktree(state, item));
+      await sh("git -C " + dir + " checkout -- . && git -C " + dir + " clean -fdq", 60_000);
+      item.lastFailure = red.name + ": " + red.detail;
+      return stageProof(state, cfg, home, item);
+    }
+    item.digests.proofTries = "0";
     move(state, item, "fail", red.name + ": " + red.detail);
     return { status: "progress", report: reportLine(state, item, "proof gate red: " + red.name), questions: openQuestions(state), nextTick: item.status !== "escalated" };
   }
+  item.digests.proofTries = "0";
   await commit(state, item, "proof(" + item.id + "): " + item.title);
   move(state, item, "advance");
   return { status: "progress", report: reportLine(state, item, "proof green"), questions: [], nextTick: true };

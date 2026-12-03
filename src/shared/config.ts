@@ -13,6 +13,8 @@ export interface Config {
   deadlineHours: number;
   tickBudgetMs: number;
   agentTimeoutMs: number;
+  /** Samples the proof stage may draw in one tick before the item fails. 1 = one shot, as before. */
+  proofAttempts: number;
   attempts: { spec: number; specReview: number; proof: number; codeReview: number };
   model: { spec: string; review: string; prover: string };
   /** Review verdicts: a Jev model when available, a schema-bound agent otherwise. */
@@ -54,6 +56,7 @@ export const DEFAULT_CONFIG: Config = {
   deadlineHours: 12,
   tickBudgetMs: 12 * 60 * 1000,
   agentTimeoutMs: 9 * 60 * 1000,
+  proofAttempts: 1,
   attempts: { spec: 2, specReview: 2, proof: 3, codeReview: 2 },
   model: { spec: "deepseek/deepseek-flash", review: "deepseek/deepseek-flash", prover: "deepseek/deepseek-flash" },
   review: { engine: "agent" },
@@ -113,6 +116,7 @@ export function parseConfig(raw: unknown): { ok: true; config: Config } | { ok: 
     ["deadlineHours", 1, 168],
     ["tickBudgetMs", 60_000, 13 * 60 * 1000],
     ["agentTimeoutMs", 30_000, 12 * 60 * 1000],
+    ["proofAttempts", 1, 3],
   ];
   for (const [key, lo, hi] of bounded) {
     if (r[key] === undefined) continue;
