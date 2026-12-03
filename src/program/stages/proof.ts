@@ -1,7 +1,7 @@
 // One stage of one item. Every function here is pure dispatch: state in, state out, no scheduler.
 import type { Config } from "../../shared/config.js";
 import type { GateResult, Item, RunState, TickOutput } from "../../shared/types.js";
-import { agentDown, allDone, answerQuestion, assumed, logAgent, absorbQuestions, branchOf, checkAxioms, checkProbes, changeVerdict, changed, commit, digest, event, extractTheorems, findAxioms, findSorry, gateVars, hardRed, isLocalLean, layout, loadConfig, loadState, modified, move, openQuestions, overlaps, parseStatus, prompt, promptBody, q, readText, readyBatch, record, remote, remoteDir, repairClaims, reportLine, retryItem, rewritten, runGate, saveState, scanProof, selftest, sh, slug, specVerdict, stageGates, START, SLACK_MS, stepItem, tail, theoremNames, wireSpec, worktree, writeText } from "../runtime.js";
+import { agentDown, allDone, answerQuestion, assumed, logAgent, absorbQuestions, branchOf, checkAxioms, checkProbes, changeVerdict, changed, commit, digest, event, extractTheorems, findAxioms, findSorry, foreignFiles, gateVars, hardRed, isLocalLean, layout, loadConfig, loadState, modified, move, openQuestions, overlaps, parseStatus, prompt, promptBody, q, readText, readyBatch, record, remote, remoteDir, repairClaims, reportLine, retryItem, rewritten, runGate, saveState, scanProof, selftest, sh, slug, specVerdict, stageGates, START, SLACK_MS, stepItem, tail, theoremNames, wireSpec, worktree, writeText } from "../runtime.js";
 
 /** proof stage. */
 export async function stageProof(state: RunState, cfg: Config, home: string, item: Item): Promise<TickOutput> {
@@ -28,6 +28,14 @@ export async function stageProof(state: RunState, cfg: Config, home: string, ite
   // A prover that reports success but leaves nothing behind is the one flake we could not explain;
   // the log keeps its own words next to what git saw on the same tick.
   await logAgent(state.repo + "/.pi/pipe/runs/" + state.run, "proof", item, result, { written, files: item.files });
+  // A file another item owns is not this item's to change: two provers editing one file in parallel
+  // is the merge conflict we would otherwise discover after both have spent their tokens.
+  const foreign = foreignFiles(written, state.items, item.id);
+  if (foreign.length > 0) {
+    const dir = q(worktree(state, item));
+    await sh("git -C " + dir + " checkout -- " + foreign.map(q).join(" ") + " 2>/dev/null; git -C " + dir + " clean -fdq -- " + foreign.map(q).join(" "), 60_000);
+    written.splice(0, written.length, ...written.filter((f) => !foreign.includes(f)));
+  }
   item.files = [...new Set([...item.files, ...written])];
   item.lastReply = String((result as { text?: string }).text ?? "").slice(0, 2000);
   if (written.length === 0) {
@@ -36,6 +44,9 @@ export async function stageProof(state: RunState, cfg: Config, home: string, ite
   }
   const vars2 = gateVars(state, item, cfg);
   const gates: GateResult[] = [];
+  if (foreign.length > 0) {
+    gates.push({ name: "files_foreign", risk: "hard", verdict: "red", detail: "belongs to another item: " + foreign.join(", ") });
+  }
   gates.push(...(await stageGates(cfg.profile, "proof", vars2, cfg, state, item)));
   const specFiles = vars2.specFiles;
   if (specFiles.length > 0) {

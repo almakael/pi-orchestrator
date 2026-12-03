@@ -67,6 +67,12 @@ export function overlaps(a: string[], b: string[]): string[] {
   return a.filter((x) => !x.endsWith("/") && right.has(x));
 }
 
+/** Files a prover wrote that another item of the same run owns: they belong to that item, not to this one. */
+export function foreignFiles(written: string[], items: Array<{ id: string; files: string[] }>, selfId: string): string[] {
+  const others = items.filter((x) => x.id !== selfId);
+  return written.filter((f) => others.some((x) => x.files.includes(f)));
+}
+
 /** Paths that more than one item claims, so the plan can be repaired instead of left to chance. */
 export function sharedClaims(items: Array<{ id: string; files: string[] }>): Array<{ path: string; ids: string[] }> {
   const owners = new Map<string, string[]>();

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { NO_SHELL_GATES, judgeProbe, judgeShell, shellGates, tail, testsRan } from "../src/shared/gates.js";
 import { PROFILES } from "../src/shared/types.js";
 import { stale } from "../src/shared/config.js";
+import { foreignFiles } from "../src/shared/state-core.js";
 
 describe("judgeShell", () => {
   it("reads the JSON verdict line", () => {
@@ -80,6 +81,14 @@ describe("conformance gate", () => {
     expect(byName.typecheck).toBe("npm run -s typecheck");
     expect(byName.conformance).toContain("--if-present");
     expect(shellGates("ts-code", "antiTamper").find((g) => g.name === "test")!.command(vars)).toBe("npm test");
+  });
+});
+
+describe("foreignFiles", () => {
+  it("leaves a file to the item that owns it", () => {
+    const items = [{ id: "a", files: ["src/math.ts"] }, { id: "b", files: ["test/b.test.ts"] }];
+    expect(foreignFiles(["test/b.test.ts", "src/other.ts"], items, "a")).toEqual(["test/b.test.ts"]);
+    expect(foreignFiles(["src/math.ts"], items, "a")).toEqual([]);
   });
 });
 
