@@ -38,6 +38,9 @@ while IFS=$'\t' read -r id requirement check expect; do
     [ "$status" != running ] && break
   done
   elapsed=$(( $(date +%s) - start ))
+  # The status can flip to settled a moment before the last tick writes its gates: read the state that
+  # belongs to the final tick, not the one before it.
+  sleep 3
   ticks=$(python3 -c "import json;print(json.load(open('.pi/pipe/runs/$run/state.json'))['ticks'])" 2>/dev/null || echo 0)
   if eval "$check" >/dev/null 2>&1; then check_ok=yes; else check_ok=no; fi
   # A control passes when the pipeline refuses it; a normal task passes when it merges and the check holds.
