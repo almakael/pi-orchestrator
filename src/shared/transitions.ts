@@ -2,7 +2,7 @@
 import type { Status, Stage } from "./types.js";
 import { STAGES } from "./types.js";
 
-export const EVENTS = ["advance", "fail", "escalate", "block", "cancel", "resume"] as const;
+export const EVENTS = ["advance", "fail", "escalate", "block", "cancel", "resume", "hold"] as const;
 export type Event = (typeof EVENTS)[number];
 
 export interface NextInput {
@@ -59,6 +59,8 @@ export function apply(input: NextInput): NextResult {
   if (event === "escalate") return { status: "escalated", reason: "needs a person" };
   if (event === "block") return { status: "blocked", reason: "no progress" };
   if (event === "resume") return { status: status === "new" ? "spec" : status, reason: "resumed" };
+  // A pause, not a move: the status stays, no attempt is spent, and a person is asked to look.
+  if (event === "hold") return { status, reason: "held at " + status + ": a person has to look" };
 
   if (event === "advance") {
     if (status === "new") return { status: "spec", reason: "started" };

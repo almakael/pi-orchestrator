@@ -26,12 +26,13 @@ inductive Event
   | block
   | cancel
   | resume
+  | hold
   deriving Repr, DecidableEq, BEq, Inhabited
 
 def allStatuses : List Status := [
   .new, .spec, .specReview, .proof, .antiTamper, .codeReview, .merge, .postMerge, .done, .escalated, .blocked, .failed, .cancelled]
 
 def allEvents : List Event := [
-  .advance, .fail, .escalate, .block, .cancel, .resume]
+  .advance, .fail, .escalate, .block, .cancel, .resume, .hold]
 
 end Pipe

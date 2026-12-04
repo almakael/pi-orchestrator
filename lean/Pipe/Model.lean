@@ -74,6 +74,7 @@ def apply (status : Status) (event : Event) (attempts : Nat) (repeated : Bool)
     | .escalate => ⟨.escalated, none⟩
     | .block => ⟨.blocked, none⟩
     | .resume => ⟨if status = .new then .spec else status, none⟩
+    | .hold => ⟨status, none⟩
     | .advance => ⟨nextStatus status, none⟩
     | .fail =>
         if repeated then ⟨.escalated, none⟩

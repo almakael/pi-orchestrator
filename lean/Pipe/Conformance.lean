@@ -15,7 +15,7 @@ def statusText : Status -> String
 
 def eventText : Event -> String
   | .advance => "advance" | .fail => "fail" | .escalate => "escalate"
-  | .block => "block" | .cancel => "cancel" | .resume => "resume"
+  | .block => "block" | .cancel => "cancel" | .resume => "resume" | .hold => "hold"
 
 def itemEventText : ItemEvent -> String
   | .advance => "advance" | .fail => "fail"
