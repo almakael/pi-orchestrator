@@ -113,15 +113,24 @@ async function latestRun(repo: string): Promise<string | null> {
   return runs.length > 0 ? path.join(root, runs[runs.length - 1]!) : null;
 }
 
+/** Open decisions by run and question: aborting one cancels the decision instead of leaving it to expire. */
+const pendingDecisions = new Map<string, AbortController>();
+
 function raiseQuestions(ctx: Ctx, runDir: string, questions: Question[]): void {
   for (const q of questions) {
+    const key = runDir + "|" + q.id;
+    if (pendingDecisions.has(key)) continue; // the same question across ticks is asked once
+    const controller = new AbortController();
+    pendingDecisions.set(key, controller);
     API.events.emit(FABRIC_DECISION_REQUEST_EVENT, {
       version: 1,
       context: ctx,
       source: "pi-orchestrator",
+      signal: controller.signal,
       question: { title: "pipe " + q.id + ": " + q.text.slice(0, 120), body: q.text, input: "text" },
       claim: () => true,
       respond: (result: FabricDecisionResultV1) => {
+        pendingDecisions.delete(key);
         if (!result.ok) {
           ctx.ui.notify("pipe " + q.id + ": " + result.error, "warn");
           return;
@@ -291,6 +300,12 @@ export default function (pi: PiApi) {
         const state = await loadState(runDir);
         state.status = "cancelled";
         await saveState(runDir, state);
+        // Aborting the signal cancels the stored decision, so a cancelled run leaves nothing to answer.
+        for (const [key, controller] of pendingDecisions) {
+          if (!key.startsWith(runDir + "|")) continue;
+          controller.abort();
+          pendingDecisions.delete(key);
+        }
         ctx.ui.notify("pipe: " + state.run + " cancelled", "warn");
         return;
       }
