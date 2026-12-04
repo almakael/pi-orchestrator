@@ -5,6 +5,9 @@ Requirement:
 
 Item: {{ item }}
 
+The repository, tracked files (a map, not the code):
+{{ map }}
+
 Specification (tests, already committed — do not edit them):
 {{ spec }}
 

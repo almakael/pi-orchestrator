@@ -1,7 +1,7 @@
 // One stage of one item. Every function here is pure dispatch: state in, state out, no scheduler.
 import type { Config } from "../../shared/config.js";
 import type { GateResult, Item, RunState, TickOutput } from "../../shared/types.js";
-import { CONTRADICTION, runAgent, question, agentDown, allDone, answerQuestion, assumed, logAgent, relativePath, absorbQuestions, branchOf, checkAxioms, checkProbes, changeVerdict, changed, commit, digest, event, extractTheorems, findAxioms, findSorry, gateVars, hardRed, isLocalLean, layout, loadConfig, loadState, modified, move, openQuestions, overlaps, parseStatus, prompt, promptBody, q, readText, readyBatch, record, remote, remoteDir, repairClaims, reportLine, retryItem, rewritten, runGate, saveState, scanProof, selftest, sh, slug, specVerdict, stageGates, START, SLACK_MS, stepItem, tail, theoremNames, wireSpec, worktree, writeText } from "../runtime.js";
+import { CONTRADICTION, repoMap, runAgent, question, agentDown, allDone, answerQuestion, assumed, logAgent, relativePath, absorbQuestions, branchOf, checkAxioms, checkProbes, changeVerdict, changed, commit, digest, event, extractTheorems, findAxioms, findSorry, gateVars, hardRed, isLocalLean, layout, loadConfig, loadState, modified, move, openQuestions, overlaps, parseStatus, prompt, promptBody, q, readText, readyBatch, record, remote, remoteDir, repairClaims, reportLine, retryItem, rewritten, runGate, saveState, scanProof, selftest, sh, slug, specVerdict, stageGates, START, SLACK_MS, stepItem, tail, theoremNames, wireSpec, worktree, writeText } from "../runtime.js";
 
 /**
  * The TypeScript spec stage: tests are the specification. There is no probe, no anchors and no Lean
@@ -11,7 +11,7 @@ async function stageSpecTs(state: RunState, cfg: Config, home: string, item: Ite
   const dir = worktree(state, item);
   const tpl = await prompt(home, "spec-ts");
   const result = await runAgent({
-    task: promptBody(tpl, { requirement: state.requirement, item: item.title, files: item.files.join(", "), hint: item.hint ?? "", failure: item.lastFailure ?? "" }),
+    task: promptBody(tpl, { requirement: state.requirement, item: item.title, files: item.files.join(", "), hint: item.hint ?? "", failure: item.lastFailure ?? "", map: await repoMap(dir) }),
     name: "spec-" + item.id,
     model: cfg.model.spec,
     tools: ["read", "grep", "find", "ls", "write", "edit"],

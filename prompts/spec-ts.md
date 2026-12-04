@@ -5,6 +5,9 @@ Requirement:
 
 Item: {{ item }}
 Files this item owns: {{ files }}
+
+The repository, tracked files (a map, not the code):
+{{ map }}
 Human hint (may be empty): {{ hint }}
 
 Previous failure, if any:

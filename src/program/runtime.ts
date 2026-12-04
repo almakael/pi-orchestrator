@@ -347,6 +347,15 @@ export function promptBody(template: string, vars: Record<string, string>): stri
   return out;
 }
 
+/** A bounded picture of the tracked tree. Without it the agent spends minutes on ls and grep before
+ *  it knows where the gates live; the listing is 60 paths, not a full dump. */
+export async function repoMap(dir: string, limit = 60): Promise<string> {
+  const out = await sh("cd " + q(dir) + " && git ls-files", 30_000);
+  const files = out.output.split(String.fromCharCode(10)).map((f) => f.trim()).filter((f) => f !== "" && !f.startsWith(".pi/"));
+  const shown = files.slice(0, limit).join(String.fromCharCode(10));
+  return files.length > limit ? shown + String.fromCharCode(10) + "… " + (files.length - limit) + " more files" : shown;
+}
+
 export const SPEC_VERDICTS = ["accept", "too_weak", "wrong_meaning", "out_of_scope"] as const;
 
 /** Review engines are interchangeable by design: Jev when configured, a schema-bound agent otherwise. */

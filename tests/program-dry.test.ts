@@ -171,6 +171,7 @@ function shell(w: World, command: string): { exitCode: number; output: string } 
   w.commands.push(command);
   const is = (needle: string) => command.includes(needle);
   if (w.profile === "ts-code") {
+    if (is("git ls-files")) return { exitCode: 0, output: "src/math.ts\ntest/t1.test.ts\n" };
     // The main checkout is asked about too; only a command naming the worktree describes the item.
     if (is("status --porcelain") && is("work/r-1")) return { exitCode: 0, output: "?? test/t1.test.ts\n" + (w.proverDone ? "?? src/math.ts\n" : "") };
     if (is("status --porcelain")) return { exitCode: 0, output: w.mainDirty ? "?? test/t1.test.ts\n" : "" };
@@ -356,6 +357,8 @@ describe("ts-code pipeline", () => {
     // The hypothesis scout hunts Lean anchors: a TypeScript item must never pay for it.
     expect(w.tasks.some((t) => t.toLowerCase().includes("anchor"))).toBe(false);
     expect(w.tasks.some((t) => t.includes("node:test"))).toBe(true);
+    // The map is in the prompt: without it the agent spends minutes on ls and grep.
+    expect(w.tasks.some((t) => t.includes("src/math.ts") && t.includes("test/t1.test.ts"))).toBe(true);
     const gates = Object.keys(w.state.items[0]!.gates);
     expect(gates).toContain("tests_present");
     expect(gates).toContain("spec_unchanged");
