@@ -257,7 +257,7 @@ export async function absorbQuestions(state: RunState, item: Item, cfg: Config, 
   if (texts.length === 0) return false;
   for (const text of texts) await question(state, item, text, "proceed");
   if (cfg.questions.mode === "block") return true;
-  for (const q of state.questions) if (q.item === item.id && q.answer === null) q.answer = "proceed (unattended)";
+  for (const q of state.questions) if (q.item === item.id && q.answer === null) answerQuestion(state, q.id, "proceed (unattended)");
   return false;
 }
 

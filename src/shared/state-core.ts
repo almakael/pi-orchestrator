@@ -164,6 +164,10 @@ export function answerQuestion(state: RunState, id: string, value: string): bool
   const q = state.questions.find((x) => x.id === id && x.answer === null);
   if (!q) return false;
   q.answer = value;
+  // An answered question no longer blocks its item: leaving it there made a finished run look parked,
+  // and the eval harness read that stale marker as "settled" while the pipeline kept working.
+  const open = new Set(state.questions.filter((x) => x.answer === null).map((x) => x.id));
+  for (const item of state.items) item.blockedBy = item.blockedBy.filter((qid) => open.has(qid));
   return true;
 }
 

@@ -1,11 +1,55 @@
 import { createRun, digestOf, loadState, saveState } from "../src/node/state-io.js";
-import { layout, makeItem, modified, nextReadyItem, overlaps, parseStatus, relativePath, repairClaims, sharedClaims, stepItem } from "../src/shared/state-core.js";
+import { answerQuestion, layout, makeItem, modified, nextReadyItem, overlaps, parseStatus, relativePath, repairClaims, sharedClaims, stepItem } from "../src/shared/state-core.js";
 import { mkdtemp, mkdir, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
+import type { RunState } from "../src/shared/types.js";
 
 const dir = () => mkdtemp(path.join(tmpdir(), "pipe-"));
+
+describe("answerQuestion", () => {
+  const blocked = (): RunState => {
+    const item = makeItem("t1", "add two t1", ["src/a.ts"]);
+    item.blockedBy = ["q1"];
+    return {
+      version: 1,
+      run: "r-1",
+      profile: "ts-code",
+      requirement: "x",
+      repo: "/repo",
+      baseRef: "main",
+      branch: "pipe/r-1/t1",
+      ticks: 1,
+      startedAt: 0,
+      updatedAt: 0,
+      status: "active" as const,
+      items: [item],
+      merge: { mergedInto: null, postMerge: null },
+      questions: [{ id: "q1", item: "t1", text: "which?", options: [], fallback: "proceed", answer: null }],
+    };
+  };
+
+  it("releases the item once its question is answered", () => {
+    const state = blocked();
+    expect(answerQuestion(state, "q1", "the first reading")).toBe(true);
+    expect(state.items[0]!.blockedBy).toEqual([]);
+  });
+
+  it("keeps the item parked while another question of it is still open", () => {
+    const state = blocked();
+    state.questions.push({ id: "q2", item: "t1", text: "and this?", options: [], fallback: null, answer: null });
+    state.items[0]!.blockedBy = ["q1", "q2"];
+    answerQuestion(state, "q1", "yes");
+    expect(state.items[0]!.blockedBy).toEqual(["q2"]);
+  });
+
+  it("refuses to answer a question twice", () => {
+    const state = blocked();
+    answerQuestion(state, "q1", "first");
+    expect(answerQuestion(state, "q1", "second")).toBe(false);
+  });
+});
 
 describe("relativePath", () => {
   it("keeps a relative path, unfolds an absolute one, refuses the outside", () => {
