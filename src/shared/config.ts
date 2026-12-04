@@ -53,7 +53,10 @@ export interface Config {
 export const DEFAULT_CONFIG: Config = {
   profile: "lean-proof",
   baseRef: "main",
-  leanHost: "lean",
+  // "local" means the Lean toolchain is on this machine. A personal ssh alias must never be a
+  // shipped default: on any other host every Lean gate then fails with a DNS error that reads like
+  // a broken proof. Set a host or user@host here, or in .pi/pipe/config.json, to build remotely.
+  leanHost: "local",
   /** Relative to the project root: the pipeline never writes outside the repo it works on. */
   remoteRoot: ".pi/pipe/remote",
   concurrency: 2,

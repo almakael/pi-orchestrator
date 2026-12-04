@@ -113,7 +113,7 @@ function world(over: Partial<World> = {}): World {
     files: new Map([
       ["/repo/.pi/pipe/config.json", JSON.stringify(ts
         ? { profile: "ts-code", concurrency: over.concurrency ?? 1, tickBudgetMs: 600000, agentTimeoutMs: 300000, commands: { build: "x", checkFile: "y", lint: "z", localBuild: "npm run -s typecheck", localTest: "npm test" } }
-        : { concurrency: over.concurrency ?? 1, tickBudgetMs: 600000, agentTimeoutMs: 300000, proofAttempts: over.proofAttempts ?? 1, hypothesis: { enabled: over.hypothesis ?? false } })],
+        : { leanHost: "lean", concurrency: over.concurrency ?? 1, tickBudgetMs: 600000, agentTimeoutMs: 300000, proofAttempts: over.proofAttempts ?? 1, hypothesis: { enabled: over.hypothesis ?? false } })],
       ...(ts ? [["/repo/.pi/pipe/work/r-1/t1/test/t1.test.ts", "import { test } from \"node:test\";\n" + [1, 2, 3, 4].map((n) => "test(\"case " + n + "\", () => {});\n").join("")] as [string, string]] : []),
       [STATE_PATH, JSON.stringify(state)],
       ...readdirSync(new URL("../prompts/", import.meta.url)).map((name): [string, string] => [

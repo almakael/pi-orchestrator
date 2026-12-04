@@ -1,7 +1,7 @@
 {
   "profile": "lean-proof",
   "baseRef": "main",
-  "leanHost": "lean",
+  "leanHost": "local",
   "remoteRoot": "/home/almakael/pipe",
   "concurrency": 2,
   "tickBudgetMs": 720000,
