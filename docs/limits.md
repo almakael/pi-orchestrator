@@ -18,6 +18,26 @@ Decision: no. `tsc --noEmit` plus the 101 vitest tests plus the live eval catch 
 the live eval found four real bugs in one evening that no linter would have flagged. Re-open if the
 codebase grows a browser or React surface, where the recommended rule set pays for itself.
 
+## lean-fmt outside our own fixtures (2026-12-04)
+
+The question was whether the formatter can be mandatory in `lean-research` too. It cannot, and the
+reason is not a preference:
+
+| project | toolchain | formatter |
+|---|---|---|
+| `fixtures/lean-demo` (ours) | `v4.36.0` | works: 4 s per file, fixes what it finds |
+| Physlib | `v4.36.0` | runs, but rewrites files: one sampled 431-line file took 25 s and came back with its
+  `structure` parameters and `∀` binders rewrapped, which is Mathlib's line-breaking, not lean-fmt's |
+| Mathlib4 | `v4.37.0-rc1` | refuses outright — `does not match this lean-fmt build (Lean 4.36.0)`, and there is no
+  release for 4.37 |
+
+One more sampled Physlib file (117 lines) did not finish in 120 s, so the gate would also be
+unpredictable against Mathlib-scale imports.
+
+Decision: mandatory in `lean-proof`, exempt in `lean-research`, where the project owns its style and a
+formatter that disagrees with Mathlib's linter is a source of churn. Re-open if lean-fmt grows a
+Mathlib style mode or a build for the toolchain the project pins.
+
 ## Pantograph (2026-12-04)
 
 The suggestion was to speed up Lean work with a goal-state server instead of one `lake` run per stage.
