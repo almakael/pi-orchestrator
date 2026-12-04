@@ -399,7 +399,7 @@ describe("ts-code pipeline", () => {
     await settle(code, w);
     const gate = w.state.items[0]!.gates.files_compiled;
     expect(gate?.verdict).toBe("red");
-    expect(gate?.detail).toContain("outside/");
+    expect(gate?.detail).toBe("nothing built by the project");
   });
 
   it("asks a person when the requirement contradicts itself", async () => {

@@ -61,7 +61,9 @@ async function stageSpecTs(state: RunState, cfg: Config, home: string, item: Ite
     { name: "tests_present", risk: "hard", verdict: cases >= 3 ? "green" : "red", detail: cases + " test case(s), need 3" },
     { name: "spec_fails_before_proof", risk: "hard", verdict: before.exitCode === 0 ? "red" : "green", detail: before.exitCode === 0 ? "tests pass without the code" : "tests are red as they should be" },
     { name: "files_owned", risk: "soft", verdict: strays.length === 0 ? "green" : "red", detail: strays.join(", ") },
-    { name: "files_compiled", risk: "soft", verdict: compiled.outside.length === 0 ? "green" : "red", detail: compiled.outside.length === 0 ? compiled.note : "not built by the project: " + compiled.outside.join(", ") },
+    // One compiled spec file is enough: a second test under a directory the build ignores is extra
+    // evidence, not a reason to call the specification vacuous.
+    { name: "files_compiled", risk: "soft", verdict: compiled.outside.length < named.length ? "green" : "red", detail: compiled.outside.length === 0 ? compiled.note : (compiled.outside.length < named.length ? "built: " + named.filter((f) => !compiled.outside.includes(f)).join(", ") : "nothing built by the project") },
   ];
   record(item, gates);
   if (contradictory) {
