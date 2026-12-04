@@ -1,5 +1,20 @@
 import { describe, expect, it } from "vitest";
-import { DEFAULT_CONFIG, formatMinutes, parseConfig } from "../src/shared/config.js";
+import { DEFAULT_CONFIG, formatMinutes, parseConfig, stallNote } from "../src/shared/config.js";
+
+import type { RunState } from "../src/shared/types.js";
+
+const MINUTE = 60_000;
+
+function runState(over: Partial<RunState> = {}): RunState {
+  return { version: 1, run: "r-1", profile: "ts-code", requirement: "add stallNote", repo: "/repo", baseRef: "main", branch: "pipe/r-1/t1", ticks: 3, startedAt: 0, updatedAt: 0, status: "active", items: [], merge: { mergedInto: null, postMerge: null }, questions: [], ...over } as RunState;
+}
+
+/** A run whose heartbeat is `minutes` old, measured against a fixed clock far from zero. */
+function idleFor(minutes: number, over: Partial<RunState> = {}): { state: RunState; now: number } {
+  const now = 1_000 * MINUTE;
+  const beat = now - minutes * MINUTE;
+  return { state: runState({ startedAt: beat, updatedAt: beat, ...over }), now };
+}
 
 describe("defaults that guard honesty", () => {
   it("refuses native_decide and keeps the axiom list to the three standard ones", () => {
@@ -84,5 +99,34 @@ describe("formatMinutes", () => {
   it("always answers with a string, never a number", () => {
     expect(typeof formatMinutes(0)).toBe("string");
     expect(typeof formatMinutes(90)).toBe("string");
+  });
+});
+
+describe("stallNote", () => {
+  it("says nothing about a fresh run whose heartbeat is the moment being asked about", () => {
+    const { state, now } = idleFor(0);
+    expect(stallNote(state, now)).toBe("");
+  });
+
+  // The threshold is the default pace, not the shortest budget parseConfig accepts: a one-minute
+  // base would pass the cases above and still contradict the /pipe status line 12 times over.
+  it("says nothing at exactly three default budgets of silence", () => {
+    const { state, now } = idleFor((3 * DEFAULT_CONFIG.tickBudgetMs) / MINUTE);
+    expect(stallNote(state, now)).toBe("");
+  });
+
+  it("reports the first minute past three default budgets", () => {
+    const { state, now } = idleFor((3 * DEFAULT_CONFIG.tickBudgetMs) / MINUTE + 1);
+    expect(stallNote(state, now)).toBe("STALLED: no tick for 37m");
+  });
+
+  it("says nothing when the clock is earlier than the last tick, so the gap would be negative", () => {
+    const { state, now } = idleFor(45);
+    expect(stallNote(state, now - 90 * MINUTE)).toBe("");
+  });
+
+  it("renders past an hour as hours and minutes", () => {
+    const { state, now } = idleFor(16 * 60);
+    expect(stallNote(state, now)).toBe("STALLED: no tick for 16h");
   });
 });

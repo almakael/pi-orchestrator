@@ -10,7 +10,7 @@ import {
   type FabricProgramRunReplyV1,
 } from "pi-fabric/protocol";
 import { createRun, loadState, runsRoot, saveState } from "../node/state-io.js";
-import { DEFAULT_CONFIG, formatMinutes, stale } from "../shared/config.js";
+import { DEFAULT_CONFIG, stallNote, stale } from "../shared/config.js";
 
 /** The project's own budget wins: a slow project must not look dead at the default pace. */
 function tickBudget(repo: string): number {
@@ -221,10 +221,8 @@ export default function (pi: PiApi) {
         }
         const state = await loadState(runDir);
         const items = state.items.map((i) => i.id + ":" + i.status).join(" ") || "(planned yet?)";
-        // Minutes read as 1h30m past the hour: a stalled run is the one place a long gap shows up.
-        const ago = formatMinutes((Date.now() - (state.updatedAt || state.startedAt)) / 60_000);
         const dead = stale(state, tickBudget(repo));
-        const note = dead ? " · STALLED: no tick for " + ago + ", resume or cancel it" : "";
+        const note = dead ? " · " + stallNote(state, Date.now()) + ", resume or cancel it" : "";
         ctx.ui.notify(state.run + " [" + state.status + "] ticks=" + state.ticks + " · " + items + note, dead ? "warn" : "info");
         return;
       }
@@ -237,8 +235,7 @@ export default function (pi: PiApi) {
           const state = await loadState(path.join(root, name)).catch(() => null);
           if (!state) continue;
           const live = state.items.filter((i) => !["done", "escalated", "blocked", "cancelled"].includes(i.status));
-          const ago = formatMinutes((Date.now() - (state.updatedAt || state.startedAt)) / 60_000);
-          const note = stale(state, tickBudget(repo)) ? " · STALLED " + ago : "";
+          const note = " · " + stallNote(state, Date.now());
           rows.push(state.run + " [" + state.status + "] ticks=" + state.ticks + note + " · " + (live.map((i) => i.id + ":" + i.status).join(" ") || "-"));
         }
         ctx.ui.notify(rows.join("\n") || "pipe: no runs in this project", rows.length > 0 ? "info" : "warn");

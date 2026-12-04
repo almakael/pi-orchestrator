@@ -231,3 +231,15 @@ export function stale(state: RunState, tickBudgetMs: number, now = Date.now()): 
   if (state.status !== "active") return false;
   return now - (state.updatedAt || state.startedAt) > 3 * tickBudgetMs;
 }
+
+/**
+ * The budget the note can assume: it has no repo to read, so it mirrors stale() at the documented
+ * default pace — dead after three of those. Rendering only; the decision stays with stale().
+ */
+const NOTE_TICK_BUDGET_MS = DEFAULT_CONFIG.tickBudgetMs;
+
+/** One line while rendering: empty unless the run is stale at the default budget. Pure. */
+export function stallNote(state: RunState, now: number): string {
+  if (!stale(state, NOTE_TICK_BUDGET_MS, now)) return "";
+  return "STALLED: no tick for " + formatMinutes((now - (state.updatedAt || state.startedAt)) / 60_000);
+}
