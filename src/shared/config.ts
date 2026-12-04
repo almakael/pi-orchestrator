@@ -87,6 +87,15 @@ export const DEFAULT_CONFIG: Config = {
 };
 
 
+/** Minutes as the shortest label that keeps the value exact: 0m, 45m, 1h, 1h30m. */
+export function formatMinutes(minutes: number): string {
+  const total = Number.isFinite(minutes) ? Math.max(0, Math.trunc(minutes)) : 0;
+  const hours = Math.trunc(total / 60);
+  const rest = total % 60;
+  if (hours === 0) return rest + "m";
+  return rest === 0 ? hours + "h" : hours + "h" + rest + "m";
+}
+
 function num(v: unknown, lo: number, hi: number): number | null {
   return typeof v === "number" && Number.isInteger(v) && v >= lo && v <= hi ? v : null;
 }

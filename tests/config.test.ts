@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { DEFAULT_CONFIG, parseConfig } from "../src/shared/config.js";
+import { DEFAULT_CONFIG, formatMinutes, parseConfig } from "../src/shared/config.js";
 
 describe("defaults that guard honesty", () => {
   it("refuses native_decide and keeps the axiom list to the three standard ones", () => {
@@ -54,5 +54,35 @@ describe("parseConfig", () => {
       expect(out.config.model.spec).toBe(DEFAULT_CONFIG.model.spec);
       expect(out.config.axioms).toEqual(["propext"]);
     }
+  });
+});
+
+describe("formatMinutes", () => {
+  it("renders zero minutes as 0m", () => {
+    expect(formatMinutes(0)).toBe("0m");
+  });
+
+  it("renders a whole hour with no minutes part", () => {
+    expect(formatMinutes(60)).toBe("1h");
+  });
+
+  it("renders a mixed value as hours followed by minutes", () => {
+    expect(formatMinutes(90)).toBe("1h30m");
+  });
+
+  it("renders a value below one hour with the minute suffix only", () => {
+    expect(formatMinutes(1)).toBe("1m");
+    expect(formatMinutes(59)).toBe("59m");
+  });
+
+  it("keeps the leftover minute after the hour and drops it when there is none", () => {
+    expect(formatMinutes(61)).toBe("1h1m");
+    expect(formatMinutes(125)).toBe("2h5m");
+    expect(formatMinutes(120)).toBe("2h");
+  });
+
+  it("always answers with a string, never a number", () => {
+    expect(typeof formatMinutes(0)).toBe("string");
+    expect(typeof formatMinutes(90)).toBe("string");
   });
 });
