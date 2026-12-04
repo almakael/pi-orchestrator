@@ -92,7 +92,7 @@ function world(over: Partial<World> = {}): World {
   const state: RunState = {
     version: 1,
     run: "r-1",
-    profile: "lean-proof",
+    profile: over.profile ?? "lean-proof",
     requirement: "prove that adding two to zero gives two",
     repo: "/repo",
     baseRef: "main",
@@ -389,6 +389,13 @@ describe("ts-code pipeline", () => {
     expect(item.blockedBy.length).toBe(1);
     expect(w.state.questions[0]?.answer).toBeNull();
     expect(w.state.questions[0]?.fallback).toBeNull();
+  });
+
+  it("shares node_modules with the worktree so tsc and vitest exist there", async () => {
+    const code = await bundle();
+    const w = world({ profile: "ts-code" });
+    await settle(code, w);
+    expect(w.commands.some((c) => c.includes("ln -sfn") && c.includes("node_modules"))).toBe(true);
   });
 
   it("flags a spec file the project's build never compiles", async () => {

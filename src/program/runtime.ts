@@ -48,6 +48,13 @@ export function slug(id: string): string {
 }
 
 /** One worktree and one branch per item: two items never share a checkout. */
+/** node_modules is untracked, so a fresh worktree has none: tsc and vitest are then "not found"
+ *  and every gate reads as a broken change. Share the main checkout's copy, as the selftest does. */
+async function shareNodeModules(state: RunState, dir: string): Promise<void> {
+  if (state.profile !== "ts-code") return;
+  await sh("ln -sfn " + q(state.repo + "/node_modules") + " " + q(dir + "/node_modules"), 60_000);
+}
+
 export function worktree(state: RunState, item: Item): string {
   return state.repo + "/.pi/pipe/work/" + state.run + "/" + slug(item.id);
 }
@@ -123,7 +130,10 @@ export async function logAgent(runDir: string, stage: string, item: Item, result
 export async function ensureWorktree(state: RunState, item: Item): Promise<{ ok: boolean; detail: string }> {
   const dir = worktree(state, item);
   const probe = await sh("test -d " + q(dir) + " && echo present", 15_000);
-  if (probe.output.includes("present")) return { ok: true, detail: "worktree present" };
+  if (probe.output.includes("present")) {
+    await shareNodeModules(state, dir);
+    return { ok: true, detail: "worktree present" };
+  }
   const created = await sh(
     "git -C " + q(state.repo) + " worktree add -b " + q(branchOf(state, item)) + " " + q(dir) + " " + q(state.baseRef),
     120_000,
@@ -132,6 +142,7 @@ export async function ensureWorktree(state: RunState, item: Item): Promise<{ ok:
   // A fresh worktree would rebuild every dependency from source: Mathlib means hours. The packages
   // directory holds the already-fetched sources and their oleans, so share it with the main checkout.
   // Only a Lean project has one: a TypeScript item must not grow a .lake directory it never uses.
+  await shareNodeModules(state, dir);
   if (!state.profile.startsWith("lean") && state.profile !== "equivalence") return { ok: true, detail: "worktree ready" };
   const packages = state.repo + "/.lake/packages";
   const shared = await sh("mkdir -p " + q(dir + "/.lake") + " && rm -rf " + q(dir + "/.lake/packages") + " && ln -s " + q(packages) + " " + q(dir + "/.lake/packages"), 30_000);
