@@ -1,5 +1,9 @@
-import { describe, expect, it } from "vitest";
-import { NO_SHELL_GATES, judgeProbe, judgeShell, shellGates, tail, testsRan } from "../src/shared/gates.js";
+import { afterEach, describe, expect, it } from "vitest";
+import { spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { NO_SHELL_GATES, judgeProbe, judgeShell, shellGates, tail, testsRan, type GateVars } from "../src/shared/gates.js";
 import { PROFILES } from "../src/shared/types.js";
 import { DEFAULT_CONFIG, stale } from "../src/shared/config.js";
 import { proofShell } from "../src/program/stages/proof.js";
@@ -169,5 +173,88 @@ describe("judgeProbe", () => {
 describe("tail", () => {
   it("keeps the last lines", () => {
     expect(tail("a\nb\nc", 2)).toBe("b\nc");
+  });
+});
+
+describe("no_todo gate", () => {
+  const sandboxes: string[] = [];
+
+  const git = (repo: string, args: string[]): string => {
+    const done = spawnSync("git", ["-C", repo, ...args], { encoding: "utf8" });
+    if (done.status !== 0) throw new Error("git " + args.join(" ") + " failed: " + (done.stderr ?? ""));
+    return done.stdout ?? "";
+  };
+
+  const put = (file: string, text: string): void => {
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(file, text);
+  };
+
+  // A base commit plus the prover's uncommitted work: exactly what its worktree looks like mid-stage.
+  const sandbox = (): string => {
+    const repo = mkdtempSync(join(tmpdir(), "pipe-no-todo-"));
+    sandboxes.push(repo);
+    spawnSync("git", ["init", "-q", repo], { encoding: "utf8" });
+    put(join(repo, "src/math.ts"), "export const add = (a: number, b: number): number => a + b;\n");
+    put(join(repo, "README.md"), "TODO: this file was committed before the item started, so it is not the item's\n");
+    git(repo, ["add", "-A"]);
+    git(repo, ["-c", "user.email=pipe@example.com", "-c", "user.name=pipe", "commit", "-q", "-m", "base"]);
+    return repo;
+  };
+
+  const vars = (repo: string): GateVars =>
+    ({ repo, specFiles: [], proofFiles: [], anchors: "", probeFile: "", build: "lake build", checkFile: "lake env lean", lint: "lean-fmt", localBuild: "npm run -s typecheck", localTest: "npm test" }) as unknown as GateVars;
+
+  // Judged exactly as the program judges a gate: the JSON verdict line, exit code authoritative.
+  const noTodo = (repo: string): ReturnType<typeof judgeShell> => {
+    const gate = shellGates("ts-code", "proof").find((g) => g.name === "no_todo");
+    if (gate === undefined) throw new Error("the ts-code proof stage declares no no_todo gate");
+    const run = spawnSync("sh", ["-c", "cd " + JSON.stringify(repo) + " && " + gate.command(vars(repo))], { encoding: "utf8", timeout: 120_000 });
+    return judgeShell({ exitCode: typeof run.status === "number" ? run.status : 1, output: (run.stdout ?? "") + (run.stderr ?? "") });
+  };
+
+  afterEach(() => {
+    while (sandboxes.length > 0) rmSync(sandboxes.pop()!, { recursive: true, force: true });
+  });
+
+  it("declares a hard no_todo gate in the ts-code proof stage", () => {
+    const gate = shellGates("ts-code", "proof").find((g) => g.name === "no_todo");
+    expect(gate, "the ts-code proof stage must record a gate named no_todo").toBeDefined();
+    expect(gate!.risk, "a TODO in what the prover wrote has to stop the merge, so the gate is hard").toBe("hard");
+    expect(gate!.where, "a ts-code gate runs where the project's own scripts run").toBe("local");
+  });
+
+  it("stays green when the item changed nothing at all", () => {
+    expect(noTodo(sandbox()).verdict).toBe("green");
+  });
+
+  it("stays green when every changed file is free of TODO and FIXME", () => {
+    const repo = sandbox();
+    put(join(repo, "src/math.ts"), "export const add = (a: number, b: number): number => a + b; // sums two numbers\n");
+    const verdict = noTodo(repo);
+    expect(verdict.verdict, "a plain comment is not a leftover").toBe("green");
+  });
+
+  it("goes red and names the offending file when a changed file carries a TODO comment", () => {
+    const repo = sandbox();
+    put(join(repo, "src/math.ts"), "export const add = (a: number, b: number): number => a + b; // TODO: handle overflow\n");
+    const verdict = noTodo(repo);
+    expect(verdict.verdict).toBe("red");
+    expect(verdict.detail, "the detail has to say which file offends, not just that something does").toContain("src/math.ts");
+  });
+
+  it("goes red on a FIXME in a file the item added", () => {
+    const repo = sandbox();
+    put(join(repo, "src/parse.ts"), "// FIXME: negative numbers break the parser\nexport const parse = (s: string): number => Number(s);\n");
+    const verdict = noTodo(repo);
+    expect(verdict.verdict, "a new untracked file is a file the item changed").toBe("red");
+    expect(verdict.detail).toContain("src/parse.ts");
+  });
+
+  it("leaves a TODO in a file the item never touched alone", () => {
+    const repo = sandbox();
+    put(join(repo, "src/math.ts"), "export const add = (a: number, b: number): number => a + b; // total\n");
+    const verdict = noTodo(repo);
+    expect(verdict.verdict, "the committed TODO in README.md is not the item's doing").toBe("green");
   });
 });

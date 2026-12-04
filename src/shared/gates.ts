@@ -129,6 +129,21 @@ const tsConformance: ShellGate = {
   command: () => "npm run --if-present -s conformance",
 };
 
+const tsNoTodo: ShellGate = {
+  name: "no_todo",
+  risk: "hard",
+  where: "local",
+  timeoutMs: 60_000,
+  // Only the files the item touched: a marker committed before it started is not its leftover, and a
+  // worktree that changed nothing has nothing to answer for. The bracket keeps this declaration from
+  // matching itself when the gate scans the file it lives in.
+  command: () =>
+    "label='TO''DO or FIX''ME'; changed=$(git status --porcelain --untracked-files=all) || { printf '{\"ok\":false,\"detail\":\"git status failed\"}\\n'; exit 0; }; " +
+    "files=$(printf '%s\\n' \"$changed\" | sed 's/^...//;s/^.* -> //'); " +
+    "offenders=''; for f in $files; do if [ -f \"$f\" ] && grep -qE 'TO[D]O|FIX[M]E' \"$f\"; then offenders=\"$offenders $f\"; fi; done; " +
+    "if [ -n \"$offenders\" ]; then printf '{\"ok\":false,\"detail\":\"%s in%s\"}\\n' \"$label\" \"$offenders\"; else printf '{\"ok\":true,\"detail\":\"no %s in the changed files\"}\\n' \"$label\"; fi; exit 0",
+};
+
 /**
  * The project's own full check, when it declares one. This is what keeps a self-run honest: the shipped
  * bundle, the Lean enums generated from the TypeScript tables, the Lean audit of those enums and the
@@ -150,7 +165,7 @@ const GATES: Record<Profile, Partial<Record<"spec" | "proof" | "antiTamper" | "p
   // Every correctness gate stays identical to lean-proof; only the cosmetic one is dropped.
   "lean-research": { spec: [specBuild, probeNotTrivial, specTypecheck, anchorsRun], proof: [proofTypecheck], antiTamper: [fullBuild], postMerge: [fullBuild, anchorsRun] },
   equivalence: { proof: [proofTypecheck], antiTamper: [fullBuild], postMerge: [fullBuild] },
-  "ts-code": { proof: [tsTypecheck, tsConformance], antiTamper: [tsTest], postMerge: [tsTypecheck, tsTest, tsVerify, tsConformance] },
+  "ts-code": { proof: [tsTypecheck, tsNoTodo, tsConformance], antiTamper: [tsTest], postMerge: [tsTypecheck, tsTest, tsVerify, tsConformance] },
 };
 
 /**
