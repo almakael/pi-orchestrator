@@ -35,7 +35,8 @@ declare const agents: {
   run(args: AgentRequest): Promise<AgentResult>;
   spawn(args: AgentRequest): Promise<{ id: string; status?: string }>;
   status(args: { id: string }): Promise<{ status: string }>;
-  wait(args: { id: string }): Promise<AgentResult>;
+  /** With a timeout it returns a snapshot whose status is still queued or running instead of blocking forever. */
+  wait(args: { id: string; timeoutMs?: number }): Promise<AgentResult & { timedOut?: true }>;
   stop(args: { id: string }): Promise<unknown>;
 };
 declare const jev: {

@@ -58,6 +58,8 @@ interface World {
   extraProofFiles: number;
   /** The first N spec calls die on the network. */
   specTimeouts: number;
+  /** The agent never settles: wait() returns a running snapshot, as a hung call would. */
+  agentHangs: boolean;
   /** Run the numeric scout before the spec. */
   hypothesis: boolean;
   /** The spec ignores the scout's anchors. */
@@ -152,6 +154,7 @@ function world(over: Partial<World> = {}): World {
     absoluteSpecPaths: false,
     extraProofFiles: 0,
     specTimeouts: 0,
+    agentHangs: false,
     hypothesis: false,
     dropsAnchors: false,
     ...over,
@@ -290,7 +293,12 @@ async function run(code: string, w: World, action = "start", answer?: { id: stri
       return { id, status: "running" };
     },
     status: async () => ({ status: "completed" }),
-    wait: async ({ id }: { id: string }) => reply(pending.get(id) ?? {}),
+    wait: async ({ id }: { id: string; timeoutMs?: number }) => {
+      const req = pending.get(id) ?? {};
+      // Only the prover hangs: the plan and spec stages still have to run for the item to exist.
+      if (w.agentHangs && String(req.name ?? "").startsWith("prover-")) return { id, status: "running", timedOut: true as const };
+      return reply(req);
+    },
     stop: async () => ({ status: "stopped" }),
   };
   const jev = { evaluate: async () => ({ answers: { verdict: { choice: "accept" }, scope: { noul: 0.1 }, proof: { noul: 0.05 } } }) };
@@ -521,6 +529,15 @@ describe("pipeline program", () => {
     expect(item.gates["probe_declared"]!.verdict).toBe("green");
     expect(item.gates["adds_only"]!.verdict).toBe("green");
     expect(item.digests["probeFile"]).toBe("Spec/t1.Probe.lean");
+  });
+
+  it("stops a hung agent instead of blocking the run on it", async () => {
+    const code = await bundle();
+    const w = world({ agentHangs: true });
+    await settle(code, w, 3);
+    // The wait returns a running snapshot; the stage must stop the agent and fail the item, not spin.
+    expect(w.commands.some((c) => c.includes("sleep 3"))).toBe(false);
+    expect(w.state.items[0]!.status).not.toBe("done");
   });
 
   it("does not charge an attempt when the model API times out", async () => {

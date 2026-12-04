@@ -83,17 +83,14 @@ export async function runAgent(req: AgentRequest): Promise<AgentResult> {
   const timeoutMs = Number((req as { timeoutMs?: number }).timeoutMs ?? 0) || 600_000;
   const spawned = await agents.spawn({ ...req, timeoutMs });
   const id = String(spawned.id ?? "");
-  const deadline = Date.now() + timeoutMs;
-  for (;;) {
-    const live = await agents.status({ id });
-    if (live.status !== "queued" && live.status !== "running") return agents.wait({ id });
-    if (Date.now() >= deadline) {
-      await agents.stop({ id }).catch(() => undefined);
-      return { id, status: "timed_out", error: "agent stopped after " + Math.round(timeoutMs / 1000) + " s without finishing" } as AgentResult;
-    }
-    // No setTimeout in the guest: a shell sleep is the one clock that always exists.
-    await sh("sleep 3", 6_000);
+  // One bounded wait instead of polling: the old loop spawned a `sleep 3` shell every three seconds,
+  // which cost a process launch per poll and up to three seconds of dead time after the agent finished.
+  const settled = await agents.wait({ id, timeoutMs });
+  if (settled.status === "queued" || settled.status === "running") {
+    await agents.stop({ id }).catch(() => undefined);
+    return { id, status: "timed_out", error: "agent stopped after " + Math.round(timeoutMs / 1000) + " s without finishing" } as AgentResult;
   }
+  return settled;
 }
 
 export async function saveState(runDir: string, state: RunState): Promise<void> {
