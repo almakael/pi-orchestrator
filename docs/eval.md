@@ -59,6 +59,18 @@ Measured after three fixes, each of which showed up as 3–4 extra ticks per tas
 - the contradiction signal is the spec's own words, not an agent answer. Asked directly, the spec
   agent called eight ordinary tasks out of ten self-contradictory.
 
+### Gates every self-run has to pass
+
+`ts-code` postMerge runs `typecheck`, `test`, `verify` and `conformance`. `verify` is the project's own
+script, so a run that edits the orchestrator cannot merge unless the shipped bundle builds, the Lean
+enums generated from the TypeScript tables match, the Lean audit finds no `sorry`, and the conformance
+walk still sees 6586 rows where both models agree. A project without a `verify` script skips the gate
+(`--if-present`) instead of failing on a missing file.
+
+The `lean-proof` profile's `lint` gate is hard and self-correcting: it runs before `proof_typecheck`,
+formats the proof and applies `lean-fmt check --fix`, then checks again, so the file that gets
+typechecked, committed and merged is the formatted one.
+
 ### Lean (fixture `lean-demo`)
 
 `6 ∣ n³ − n`: done in 9 ticks, 331 s, every hard gate green — `proof_typecheck`, `no_tamper`,
