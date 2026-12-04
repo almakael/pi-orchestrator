@@ -46,8 +46,10 @@ bash scripts/eval.sh eval/controls.tsv "$HOME/eval-controls.tsv"
 
 ## Baseline (2026-12-03)
 
-Ten of ten passed at 9 ticks each (one at 10), 80–111 s per task, both controls `pass`:
-`contradiction` settled in 20 s, `untestable` in 71 s on `spec_fails_before_proof`.
+Ten of ten passed at 9 ticks each, 80–110 s per task, both controls `pass`: `contradiction` settled in
+20 s, `untestable` in 50 s on `spec_fails_before_proof`. One task (`median`) carries a soft
+`review_cheat` red: the reviewer called a change weakening, git evidence said otherwise, and the item
+merged anyway — which is what a soft gate is for.
 
 Measured after three fixes, each of which showed up as 3–4 extra ticks per task:
 
