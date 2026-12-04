@@ -298,16 +298,20 @@ export async function commit(state: RunState, item: Item, message: string): Prom
   return { ok: c.exitCode === 0, sha: sha.output.trim(), detail: tail(c.output) };
 }
 
+/** The linked node_modules is a symlink, so a `node_modules/` ignore rule does not cover it and git
+ *  reports it as a stray file the item never wrote. */
+const notSources = (f: string) => f !== "node_modules" && !f.startsWith("node_modules/");
+
 export async function changed(state: RunState, item: Item): Promise<string[]> {
   // -uall: without it git collapses a new directory into one entry and the gates never see the probe.
   const out = await sh("git -C " + q(worktree(state, item)) + " status --porcelain -uall", 30_000);
-  return parseStatus(out.output);
+  return parseStatus(out.output).filter(notSources);
 }
 
 /** Tracked files the worktree changed in place; the spec stage is allowed to add, not to rewrite. */
 export async function rewritten(state: RunState, item: Item): Promise<string[]> {
   const out = await sh("git -C " + q(worktree(state, item)) + " status --porcelain -uall", 30_000);
-  return modified(out.output);
+  return modified(out.output).filter(notSources);
 }
 
 /**
