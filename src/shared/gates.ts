@@ -73,8 +73,11 @@ const lintGate: ShellGate = {
   timeoutMs: 120_000,
   // A formatter that is not installed is not a finding: the gate says so instead of failing forever.
   // The tool stays in the config so installing it turns the check on with no code change.
+  // $HOME/.local/bin is where a hand-installed formatter lands, and ssh does not run a login shell.
   command: (v) =>
-    v.proofFiles.length === 0 ? "true" : "command -v " + v.lint.split(" ")[0] + " >/dev/null || { echo 'skipped: " + v.lint + " is not installed'; exit 0; }; " + v.lint + " --check " + quote(v.proofFiles),
+    v.proofFiles.length === 0
+      ? "true"
+      : "PATH=$HOME/.local/bin:$PATH; command -v " + v.lint.split(" ")[0] + " >/dev/null || { echo 'skipped: " + v.lint + " is not installed'; exit 0; }; " + v.lint + " --check " + quote(v.proofFiles),
 };
 
 const fullBuild: ShellGate = {
