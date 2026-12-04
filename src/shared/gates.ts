@@ -68,17 +68,23 @@ const proofTypecheck: ShellGate = {
 
 const lintGate: ShellGate = {
   name: "lint",
-  risk: "soft",
+  risk: "hard",
   where: "remote",
-  timeoutMs: 120_000,
-  // A formatter that is not installed is not a finding: the gate says so instead of failing forever.
-  // The tool stays in the config so installing it turns the check on with no code change.
-  // $HOME/.local/bin is where a hand-installed formatter lands, and ssh does not run a login shell.
-  command: (v) =>
-    v.proofFiles.length === 0
-      ? "true"
-      // lean-fmt shells out to lean, so elan's directory matters as much as its own.
-      : "PATH=$HOME/.local/bin:$HOME/.elan/bin:$PATH; command -v " + v.lint.split(" ")[0] + " >/dev/null || { echo 'skipped: " + v.lint + " is not installed'; exit 0; }; " + v.lint + " --check " + quote(v.proofFiles),
+  timeoutMs: 180_000,
+  // Mandatory and self-correcting: the formatter rewrites the proof, its lint rules apply their own
+  // fixes, and only then does the check decide. Running before proof_typecheck means the file that
+  // gets typechecked, committed and merged is the formatted one, not a version that dies later.
+  // $HOME/.local/bin is where a hand-installed formatter lands and ssh runs no login shell; lean-fmt
+  // shells out to lean, so elan's directory matters as much as its own.
+  command: (v) => {
+    if (v.proofFiles.length === 0) return "true";
+    const tool = v.lint;
+    const files = quote(v.proofFiles);
+    return (
+      "PATH=$HOME/.local/bin:$HOME/.elan/bin:$PATH; command -v " + tool + " >/dev/null || { echo 'the lean-proof profile requires " + tool + "'; exit 1; }; " +
+      tool + " format --check " + files + " || { " + tool + " format " + files + " && " + tool + " check --fix " + files + " && " + tool + " format --check " + files + "; }"
+    );
+  },
 };
 
 const fullBuild: ShellGate = {
@@ -123,15 +129,28 @@ const tsConformance: ShellGate = {
   command: () => "npm run --if-present -s conformance",
 };
 
+/**
+ * The project's own full check, when it declares one. This is what keeps a self-run honest: the shipped
+ * bundle, the Lean enums generated from the TypeScript tables, the Lean audit of those enums and the
+ * conformance walk all have to pass before an item that edited the orchestrator merges into it.
+ */
+const tsVerify: ShellGate = {
+  name: "verify",
+  risk: "hard",
+  where: "local",
+  timeoutMs: 1_200_000,
+  command: () => "npm run --if-present -s verify",
+};
+
 const GATES: Record<Profile, Partial<Record<"spec" | "proof" | "antiTamper" | "postMerge", ShellGate[]>>> = {
   // Anchors are written by the spec stage, so they are typechecked there: a broken anchors file
   // that only fails after the merge has already polluted main.
-  "lean-proof": { spec: [specBuild, probeNotTrivial, specTypecheck, anchorsRun], proof: [proofTypecheck, lintGate], antiTamper: [fullBuild], postMerge: [fullBuild, anchorsRun] },
+  "lean-proof": { spec: [specBuild, probeNotTrivial, specTypecheck, anchorsRun], proof: [lintGate, proofTypecheck], antiTamper: [fullBuild], postMerge: [fullBuild, anchorsRun] },
   // Research: Mathlib and Physlib bring their own style, so formatting is not a criterion here.
   // Every correctness gate stays identical to lean-proof; only the cosmetic one is dropped.
   "lean-research": { spec: [specBuild, probeNotTrivial, specTypecheck, anchorsRun], proof: [proofTypecheck], antiTamper: [fullBuild], postMerge: [fullBuild, anchorsRun] },
   equivalence: { proof: [proofTypecheck], antiTamper: [fullBuild], postMerge: [fullBuild] },
-  "ts-code": { proof: [tsTypecheck, tsConformance], antiTamper: [tsTest], postMerge: [tsTypecheck, tsTest, tsConformance] },
+  "ts-code": { proof: [tsTypecheck, tsConformance], antiTamper: [tsTest], postMerge: [tsTypecheck, tsTest, tsVerify, tsConformance] },
 };
 
 /**

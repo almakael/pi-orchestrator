@@ -70,10 +70,39 @@ describe("gate registry", () => {
   });
 });
 
+describe("formatter gate", () => {
+  const vars = { repo: "/r", specFiles: [], proofFiles: ["Proo/A.lean"], anchors: "", probeFile: "", build: "lake build", checkFile: "lake env lean", lint: "lean-fmt", localBuild: "npm run -s typecheck", localTest: "npm test" };
+
+  it("is mandatory: a missing formatter fails instead of skipping", () => {
+    const gate = shellGates("lean-proof", "proof").find((g) => g.name === "lint")!;
+    expect(gate.risk).toBe("hard");
+    const cmd = gate.command(vars);
+    expect(cmd).toContain("requires lean-fmt");
+    expect(cmd).not.toContain("skipped");
+  });
+
+  it("corrects the proof before it checks it, so the commit holds the formatted file", () => {
+    const gate = shellGates("lean-proof", "proof").find((g) => g.name === "lint")!;
+    const cmd = gate.command(vars);
+    // order matters: format, apply the lint fixes, then let the check decide
+    expect(cmd.indexOf("format --check")).toBeLessThan(cmd.indexOf("format 'Proo/A.lean'"));
+    expect(cmd).toContain("check --fix");
+    const names = shellGates("lean-proof", "proof").map((g) => g.name);
+    expect(names.indexOf("lint")).toBeLessThan(names.indexOf("proof_typecheck"));
+  });
+});
+
 describe("conformance gate", () => {
   it("is declared for every stage of the self-improvement profile", () => {
     expect(shellGates("ts-code", "proof").map((g) => g.name)).toContain("conformance");
     expect(shellGates("ts-code", "postMerge").map((g) => g.name)).toContain("conformance");
+  });
+
+  it("runs the project's own verify before a self-run merges", () => {
+    // verify is what keeps the orchestrator's own Lean side in step with its TypeScript tables.
+    const gate = shellGates("ts-code", "postMerge").find((g) => g.name === "verify")!;
+    expect(gate.risk).toBe("hard");
+    expect(gate.command({} as never)).toContain("--if-present -s verify");
   });
 
   it("follows the project's own scripts and tolerates a missing conformance script", () => {

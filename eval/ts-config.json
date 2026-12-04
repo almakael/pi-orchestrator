@@ -7,7 +7,7 @@
   "commands": {
     "build": "lake build",
     "checkFile": "lake env lean",
-    "lint": "lean-fmt format",
+    "lint": "lean-fmt",
     "localBuild": "npm run -s typecheck",
     "localTest": "npm test"
   }
