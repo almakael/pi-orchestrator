@@ -73,6 +73,21 @@ The `lean-proof` profile's `lint` gate is hard and self-correcting: it runs befo
 formats the proof and applies `lean-fmt check --fix`, then checks again, so the file that gets
 typechecked, committed and merged is the formatted one.
 
+### A self-run that has to keep Lean in step (2026-12-04)
+
+`~/experiments/selfrun`, requirement: a new `hold` event in the transition table, with the Lean model
+and the generated enums updated. **done in 9 ticks, 230 s**, every hard gate green:
+
+```
+conformance  hard green  conformance ok: 6664 rows (1560 walks, 1248 item steps), TypeScript and Lean agree
+verify       hard green  Tests 123 passed · enums in sync: 13 statuses, 7 events · lean audit ok · conformance ok
+```
+
+The row count is the tell: 6586 before the change, 6664 after, so the new event entered the walked grid
+on both sides instead of only in TypeScript. The item touched `src/shared/transitions.ts`,
+`lean/Pipe/{Enums,Model,Conformance}.lean` and the tests, and left `Proofs.lean` alone — the theorems
+are parametric over the event, as they claimed.
+
 ### Lean (fixture `lean-demo`)
 
 `6 ∣ n³ − n`: done in 9 ticks, 331 s, every hard gate green — `proof_typecheck`, `no_tamper`,
