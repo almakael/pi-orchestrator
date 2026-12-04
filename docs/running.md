@@ -35,6 +35,12 @@ scripts/live/run-selfrun2.sh  # asks for the requirement and waits
 A self-run cannot merge unless `npm run verify` passes inside the worktree: bundle, tests, the Lean
 enums generated from the TypeScript tables, the Lean audit, and the conformance walk.
 
+Self-runs of this repository use `--profile ts-code`, not `lean-proof`: that profile builds spec
+modules from the worktree root (`Spec/X.lean` → `Spec.X`), while this repo keeps its Lean package
+in `lean/` and has no `lean-toolchain` at the root. The engine notices and escalates instead of
+merging, but the item cannot move. Lean work on a repository whose package root is not the repository
+root needs a `leanPackageRoot` setting that does not exist yet.
+
 ## Looking at a run
 
 ```sh
