@@ -189,7 +189,14 @@ export default function (pi: PiApi) {
   pi.registerCommand("pipe", {
     description: "Deterministic pipeline: /pipe new <requirement> | runs | status | retry [item] [hint] | answer <id> <text> | abort | selftest",
     handler: async (args, ctx) => {
-      const [sub = "status", ...rest] = args.trim().split(/\s+/);
+      // "/pipe --profile ts-code new ..." reads naturally but the verb has to come first. Hoist the
+      // leading flags instead of printing the usage line, which said nothing about the order.
+      let tokens = args.trim().split(/\s+/);
+      for (let moved = 0; moved < tokens.length && tokens[0]?.startsWith("--"); moved++) {
+        const take = tokens[0] === "--profile" ? 2 : 1;
+        tokens = [...tokens.slice(take), ...tokens.slice(0, take)];
+      }
+      const [sub = "status", ...rest] = tokens;
       const repo = ctx.cwd;
       if (sub === "new") {
         const words = [...rest];
