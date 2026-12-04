@@ -48,6 +48,8 @@ interface World {
   contradiction: boolean;
   /** The test file lands outside the project's tsconfig include, so the build never compiles it. */
   specOutsideBuild: boolean;
+  /** The spec agent reports a contradiction in a question instead of writing it into the file. */
+  specAsksContradiction: boolean;
   /** Samples the proof stage may draw in one tick. */
   proofAttempts: number;
   /** Axioms the stub audit reports. */
@@ -151,6 +153,7 @@ function world(over: Partial<World> = {}): World {
     tsTestsPassEarly: false,
     contradiction: false,
     specOutsideBuild: false,
+    specAsksContradiction: false,
     proofAttempts: 1,
     auditAxioms: "propext, Classical.choice, Quot.sound",
     reports: [],
@@ -266,7 +269,10 @@ async function run(code: string, w: World, action = "start", answer?: { id: stri
         return {
           id: "a2",
           status: "completed",
-          value: { specFiles: [(w.specOutsideBuild ? "outside/" : "test/") + req.name.slice("spec-".length) + ".test.ts"] },
+          value: {
+            specFiles: [(w.specOutsideBuild ? "outside/" : "test/") + req.name.slice("spec-".length) + ".test.ts"],
+            questions: w.specAsksContradiction ? ["The requirement is self-contradictory: true and false at once."] : [],
+          },
         };
       }
       if (w.profile === "ts-code" && req.name?.startsWith("prover-")) {
@@ -372,6 +378,17 @@ describe("ts-code pipeline", () => {
     const first = await run(code, w, "start");
     expect(first.report).toContain("only test files");
     expect(w.state.items.length).toBe(0);
+  });
+
+  it("leaves a contradiction question open for a person instead of proceeding", async () => {
+    const code = await bundle();
+    const w = world({ profile: "ts-code", specAsksContradiction: true });
+    await settle(code, w);
+    const item = w.state.items[0]!;
+    expect(item.status).not.toBe("done");
+    expect(item.blockedBy.length).toBe(1);
+    expect(w.state.questions[0]?.answer).toBeNull();
+    expect(w.state.questions[0]?.fallback).toBeNull();
   });
 
   it("flags a spec file the project's build never compiles", async () => {

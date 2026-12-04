@@ -1,7 +1,7 @@
 // One stage of one item. Every function here is pure dispatch: state in, state out, no scheduler.
 import type { Config } from "../../shared/config.js";
 import type { GateResult, Item, RunState, TickOutput } from "../../shared/types.js";
-import { runAgent, question, agentDown, allDone, answerQuestion, assumed, logAgent, relativePath, absorbQuestions, branchOf, checkAxioms, checkProbes, changeVerdict, changed, commit, digest, event, extractTheorems, findAxioms, findSorry, gateVars, hardRed, isLocalLean, layout, loadConfig, loadState, modified, move, openQuestions, overlaps, parseStatus, prompt, promptBody, q, readText, readyBatch, record, remote, remoteDir, repairClaims, reportLine, retryItem, rewritten, runGate, saveState, scanProof, selftest, sh, slug, specVerdict, stageGates, START, SLACK_MS, stepItem, tail, theoremNames, wireSpec, worktree, writeText } from "../runtime.js";
+import { CONTRADICTION, runAgent, question, agentDown, allDone, answerQuestion, assumed, logAgent, relativePath, absorbQuestions, branchOf, checkAxioms, checkProbes, changeVerdict, changed, commit, digest, event, extractTheorems, findAxioms, findSorry, gateVars, hardRed, isLocalLean, layout, loadConfig, loadState, modified, move, openQuestions, overlaps, parseStatus, prompt, promptBody, q, readText, readyBatch, record, remote, remoteDir, repairClaims, reportLine, retryItem, rewritten, runGate, saveState, scanProof, selftest, sh, slug, specVerdict, stageGates, START, SLACK_MS, stepItem, tail, theoremNames, wireSpec, worktree, writeText } from "../runtime.js";
 
 /**
  * The TypeScript spec stage: tests are the specification. There is no probe, no anchors and no Lean
@@ -48,7 +48,7 @@ async function stageSpecTs(state: RunState, cfg: Config, home: string, item: Ite
   // The spec's own words are the only signal: asking the agent "is this contradictory?" made it answer
   // yes to eight ordinary tasks out of ten. A spec that silently picks one branch of a self-contradiction
   // merges a guess into main, and no test can see that, so the admission in its comment is what we read.
-  const contradictory = /contradict/i.test(source);
+  const contradictory = CONTRADICTION.test(source);
   // Tests that already pass prove nothing: the spec must be red before the implementation exists,
   // exactly like a Lean probe that compiles. One test run at spec time is the cheapest honest check.
   const before = await sh("cd " + q(dir) + " && " + cfg.commands.localTest, 300_000);
@@ -73,6 +73,9 @@ async function stageSpecTs(state: RunState, cfg: Config, home: string, item: Ite
   if (red) {
     move(state, item, "fail", red.name + ": " + red.detail);
     return { status: "progress", report: reportLine(state, item, "spec gate red: " + red.name), questions: openQuestions(state), nextTick: item.status !== "escalated" && !blocked };
+  }
+  if (blocked) {
+    return { status: "waiting_human", report: reportLine(state, item, "spec needs answers"), questions: openQuestions(state), nextTick: false };
   }
   const c = await commit(state, item, "spec(" + item.id + "): " + item.title);
   // A commit that did not happen leaves HEAD at the base branch: the proof stage would then "restore"

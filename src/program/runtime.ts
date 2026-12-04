@@ -252,13 +252,18 @@ export async function selftest(state: RunState, cfg: Config): Promise<string[]> 
   return log;
 }
 
-/** "default" mode keeps the run moving: the question is recorded and answered with proceed. */
+/** A question that says the requirement cannot be satisfied is the one a person must answer:
+ *  proceeding past it merges a guess into main, which no gate can see afterwards. */
+export const CONTRADICTION = /contradict|impossible to satisfy|cannot both|no such function|unsatisfiable/i;
+
+/** "default" mode keeps the run moving: the question is recorded and answered with proceed,
+ *  unless it reports a contradiction — that one waits for a person like a block-mode question. */
 export async function absorbQuestions(state: RunState, item: Item, cfg: Config, texts: string[]): Promise<boolean> {
   if (texts.length === 0) return false;
-  for (const text of texts) await question(state, item, text, "proceed");
+  for (const text of texts) await question(state, item, text, CONTRADICTION.test(text) ? null : "proceed");
   if (cfg.questions.mode === "block") return true;
-  for (const q of state.questions) if (q.item === item.id && q.answer === null) answerQuestion(state, q.id, "proceed (unattended)");
-  return false;
+  for (const q of state.questions) if (q.item === item.id && q.answer === null && q.fallback !== null) answerQuestion(state, q.id, "proceed (unattended)");
+  return state.questions.some((q) => q.item === item.id && q.answer === null);
 }
 
 export function assumed(item: Item): string {
