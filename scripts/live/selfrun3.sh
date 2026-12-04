@@ -1,10 +1,10 @@
 #!/bin/bash
 # A self-run: the orchestrator proves a change to itself, in a throwaway clone.
 set -e
-rm -rf "$HOME/repos/selfrun"
+rm -rf "$HOME/experiments/selfrun"
 # The server's own clone is the source: the github remote is private and needs a key on the box.
-git clone -q "$HOME/pi-orchestrator" "$HOME/repos/selfrun"
-cd "$HOME/repos/selfrun"
+git clone -q "$HOME/pi-orchestrator" "$HOME/experiments/selfrun"
+cd "$HOME/experiments/selfrun"
 npm install --silent >/dev/null 2>&1
 mkdir -p .pi/pipe
 cp "$HOME/pi-orchestrator/eval/ts-config.json" .pi/pipe/config.json

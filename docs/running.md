@@ -28,7 +28,7 @@ for a terminal status. Lean pays a `lake` build per stage, so a task takes 3–6
 ## A self-run: the pipeline edits the orchestrator
 
 ```sh
-scripts/live/selfrun3.sh      # fresh clone in ~/repos/selfrun with the ts-code config
+scripts/live/selfrun3.sh      # fresh clone in ~/experiments/selfrun with the ts-code config
 scripts/live/run-selfrun2.sh  # asks for the requirement and waits
 ```
 
