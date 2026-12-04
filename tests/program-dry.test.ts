@@ -46,6 +46,8 @@ interface World {
   tsTestsPassEarly: boolean;
   /** The spec's own file admits the requirement contradicts itself. */
   contradiction: boolean;
+  /** The test file lands outside the project's tsconfig include, so the build never compiles it. */
+  specOutsideBuild: boolean;
   /** Samples the proof stage may draw in one tick. */
   proofAttempts: number;
   /** Axioms the stub audit reports. */
@@ -148,6 +150,7 @@ function world(over: Partial<World> = {}): World {
     proofCalls: 0,
     tsTestsPassEarly: false,
     contradiction: false,
+    specOutsideBuild: false,
     proofAttempts: 1,
     auditAxioms: "propext, Classical.choice, Quot.sound",
     reports: [],
@@ -260,7 +263,11 @@ async function run(code: string, w: World, action = "start", answer?: { id: stri
         return { id: "a1", status: "completed", value: { items: w.planItems.map((id) => ({ id, title: "add two " + id, files: files(id) })) } };
       }
       if (w.profile === "ts-code" && req.name?.startsWith("spec-")) {
-        return { id: "a2", status: "completed", value: { specFiles: ["test/" + req.name.slice("spec-".length) + ".test.ts"] } };
+        return {
+          id: "a2",
+          status: "completed",
+          value: { specFiles: [(w.specOutsideBuild ? "outside/" : "test/") + req.name.slice("spec-".length) + ".test.ts"] },
+        };
       }
       if (w.profile === "ts-code" && req.name?.startsWith("prover-")) {
         w.proverDone = true;
@@ -365,6 +372,17 @@ describe("ts-code pipeline", () => {
     const first = await run(code, w, "start");
     expect(first.report).toContain("only test files");
     expect(w.state.items.length).toBe(0);
+  });
+
+  it("flags a spec file the project's build never compiles", async () => {
+    const code = await bundle();
+    const w = world({ profile: "ts-code", specOutsideBuild: true });
+    w.files.set("/repo/.pi/pipe/work/r-1/tsconfig.json", JSON.stringify({ include: ["src"] }));
+    w.files.set("/repo/.pi/pipe/work/r-1/t1/tsconfig.json", JSON.stringify({ include: ["src"] }));
+    await settle(code, w);
+    const gate = w.state.items[0]!.gates.files_compiled;
+    expect(gate?.verdict).toBe("red");
+    expect(gate?.detail).toContain("outside/");
   });
 
   it("asks a person when the requirement contradicts itself", async () => {

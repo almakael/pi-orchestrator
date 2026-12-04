@@ -52,12 +52,16 @@ async function stageSpecTs(state: RunState, cfg: Config, home: string, item: Ite
   // Tests that already pass prove nothing: the spec must be red before the implementation exists,
   // exactly like a Lean probe that compiles. One test run at spec time is the cheapest honest check.
   const before = await sh("cd " + q(dir) + " && " + cfg.commands.localTest, 300_000);
+  // A test the project never compiles passes without any code, which reads as a vacuous spec. The
+  // tsconfig decides what the build sees; a file outside it cannot be the specification of anything.
+  const compiled = await compiledByProject(dir, named);
   const gates: GateResult[] = [
     { name: "files_declared", risk: "hard", verdict: named.length === value.specFiles.length ? "green" : "red", detail: named.join(", ") },
     { name: "files_budget", risk: "hard", verdict: item.files.length <= cfg.fileBudget.spec ? "green" : "red", detail: item.files.length + " file(s), budget " + cfg.fileBudget.spec },
     { name: "tests_present", risk: "hard", verdict: cases >= 3 ? "green" : "red", detail: cases + " test case(s), need 3" },
     { name: "spec_fails_before_proof", risk: "hard", verdict: before.exitCode === 0 ? "red" : "green", detail: before.exitCode === 0 ? "tests pass without the code" : "tests are red as they should be" },
     { name: "files_owned", risk: "soft", verdict: strays.length === 0 ? "green" : "red", detail: strays.join(", ") },
+    { name: "files_compiled", risk: "soft", verdict: compiled.outside.length === 0 ? "green" : "red", detail: compiled.outside.length === 0 ? compiled.note : "not built by the project: " + compiled.outside.join(", ") },
   ];
   record(item, gates);
   if (contradictory) {
@@ -83,6 +87,28 @@ async function stageSpecTs(state: RunState, cfg: Config, home: string, item: Ite
   item.digests.specFiles = JSON.stringify(named);
   move(state, item, "advance");
   return { status: "progress", report: reportLine(state, item, "spec green, " + cases + " test case(s)"), questions: [], nextTick: true };
+}
+
+/**
+ * Which declared files the project's own build actually sees. A tsconfig `include` is a list of
+ * directory prefixes in practice; a file outside them never reaches the compiler, so `npm test`
+ * passes with no implementation and the spec proves nothing.
+ */
+async function compiledByProject(dir: string, files: string[]): Promise<{ outside: string[]; note: string }> {
+  const raw = await readText(dir + "/tsconfig.json").catch(() => "");
+  if (raw === "") return { outside: [], note: "no tsconfig.json to check" };
+  let include: string[] = [];
+  try {
+    const parsed = JSON.parse(raw) as { include?: unknown; files?: unknown };
+    include = Array.isArray(parsed.include) ? parsed.include.filter((x): x is string => typeof x === "string") : [];
+    if (include.length === 0 && Array.isArray(parsed.files)) include = parsed.files.filter((x): x is string => typeof x === "string");
+  } catch {
+    return { outside: [], note: "tsconfig.json did not parse" };
+  }
+  if (include.length === 0) return { outside: [], note: "tsconfig lists no include" };
+  const roots = include.map((g) => g.replace(/\/+$/, "").replace(/\/\*\*.*$/, "").replace(/\/\*.*$/, ""));
+  const outside = files.filter((f) => !roots.some((r) => r === "" || f === r || f.startsWith(r + "/")));
+  return { outside, note: "inside " + roots.join(", ") };
 }
 
 interface Brief { hypothesis: string; anchors: string[] }
