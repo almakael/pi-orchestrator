@@ -1,0 +1,14 @@
+#!/bin/bash
+# A self-run: the orchestrator proves a change to itself, in a throwaway clone.
+set -e
+rm -rf "$HOME/repos/selfrun"
+# The server's own clone is the source: the github remote is private and needs a key on the box.
+git clone -q "$HOME/pi-orchestrator" "$HOME/repos/selfrun"
+cd "$HOME/repos/selfrun"
+npm install --silent >/dev/null 2>&1
+mkdir -p .pi/pipe
+cp "$HOME/pi-orchestrator/eval/ts-config.json" .pi/pipe/config.json
+grep -qx 'node_modules/' .gitignore 2>/dev/null || printf 'node_modules/\ndist/\n.pi/\n' >> .gitignore
+git add -A
+git -c user.name=almakael -c user.email=almakael@localhost commit -qm "selfrun: ts-code config"
+echo "ready $(git log --oneline -1)"
