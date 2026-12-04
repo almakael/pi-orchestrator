@@ -77,7 +77,8 @@ const lintGate: ShellGate = {
   command: (v) =>
     v.proofFiles.length === 0
       ? "true"
-      : "PATH=$HOME/.local/bin:$PATH; command -v " + v.lint.split(" ")[0] + " >/dev/null || { echo 'skipped: " + v.lint + " is not installed'; exit 0; }; " + v.lint + " --check " + quote(v.proofFiles),
+      // lean-fmt shells out to lean, so elan's directory matters as much as its own.
+      : "PATH=$HOME/.local/bin:$HOME/.elan/bin:$PATH; command -v " + v.lint.split(" ")[0] + " >/dev/null || { echo 'skipped: " + v.lint + " is not installed'; exit 0; }; " + v.lint + " --check " + quote(v.proofFiles),
 };
 
 const fullBuild: ShellGate = {
