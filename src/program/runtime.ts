@@ -22,7 +22,10 @@ export const q = (s: string) => "'" + s.replace(/'/g, "'\\''") + "'";
 
 export async function sh(command: string, timeoutMs = 120_000): Promise<{ exitCode: number; output: string }> {
   const raw = await pi.bash({ command, settle: true, timeoutMs }).catch(() => pi.bash({ cmd: command, settle: true, timeoutMs }));
-  const output = String(raw.output ?? "");
+  // The host prints this literal when a command says nothing. Left in place it is read as data: a
+  // file list became "output)", because parseStatus stripped the status column off "(no output)".
+  const text = String(raw.output ?? "");
+  const output = text.trim() === "(no output)" ? "" : text;
   const exitCode = typeof raw.exitCode === "number" ? raw.exitCode : raw.ok ? 0 : 1;
   return { exitCode, output };
 }
