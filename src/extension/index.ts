@@ -31,6 +31,12 @@ interface Ctx {
   ui: { notify(text: string, level?: "info" | "warn" | "error"): void };
 }
 
+/** A headless `pi -p "/pipe ..."` has no UI to notify, so the same line also goes to stdout. */
+function say(ctx: Ctx, text: string, level: "info" | "warn" | "error"): void {
+  say(ctx, text, level);
+  if (!process.stdout.isTTY) console.log(text);
+}
+
 interface PiApi {
   events: { emit(name: string, payload: unknown): unknown };
   registerCommand(name: string, options: { description: string; handler: (args: string, ctx: Ctx) => void | Promise<void> }): void;
@@ -94,7 +100,7 @@ function fire(ctx: Ctx, runDir: string, action: string, answer?: { id: string; v
         input: { home: HOME, runDir, action, ...(answer ? { answer } : {}), ...(retry ? { retry } : {}) },
         reply: (result: FabricProgramRunReplyV1) => {
           if (!result.ok) {
-            ctx.ui.notify("pipe: " + result.error, "error");
+            say(ctx, "pipe: " + result.error, "error");
             finish(null, "reply error: " + result.error);
             return;
           }
@@ -132,11 +138,11 @@ function raiseQuestions(ctx: Ctx, runDir: string, questions: Question[]): void {
       respond: (result: FabricDecisionResultV1) => {
         pendingDecisions.delete(key);
         if (!result.ok) {
-          ctx.ui.notify("pipe " + q.id + ": " + result.error, "warn");
+          say(ctx, "pipe " + q.id + ": " + result.error, "warn");
           return;
         }
         if (result.status !== "answered") {
-          ctx.ui.notify("pipe " + q.id + " " + result.status, "warn");
+          say(ctx, "pipe " + q.id + " " + result.status, "warn");
           return;
         }
         const value = result.answer.text ?? result.answer.optionId ?? "";
@@ -150,7 +156,7 @@ function raiseQuestions(ctx: Ctx, runDir: string, questions: Question[]): void {
 async function chain(ctx: Ctx, runDir: string, action: string, answer?: { id: string; value: string }, retry?: Retry): Promise<void> {
   const existing = chains.get(runDir);
   if (existing && !existing.stopped && action !== "answer" && action !== "retry") {
-    ctx.ui.notify("pipe: " + path.basename(runDir) + " is already running", "warn");
+    say(ctx, "pipe: " + path.basename(runDir) + " is already running", "warn");
     return;
   }
   const run: Chain = { stopped: false };
@@ -162,7 +168,7 @@ async function chain(ctx: Ctx, runDir: string, action: string, answer?: { id: st
     answer = undefined;
     retry = undefined;
     if (!out) return;
-    ctx.ui.notify(out.report, out.status === "failed" ? "error" : "info");
+    say(ctx, out.report, out.status === "failed" ? "error" : "info");
     try {
       appendFileSync(path.join(runDir, "report.log"), out.status + " " + out.report + "\n");
     } catch {
@@ -174,7 +180,7 @@ async function chain(ctx: Ctx, runDir: string, action: string, answer?: { id: st
     }
     if (!out.nextTick) return;
   }
-  ctx.ui.notify("pipe: chain limit reached, use /pipe resume", "warn");
+  say(ctx, "pipe: chain limit reached, use /pipe resume", "warn");
 }
 
 async function start(ctx: Ctx, runDir: string, action: string, answer?: { id: string; value: string }, wait = false, retry?: Retry): Promise<void> {
@@ -211,7 +217,7 @@ export default function (pi: PiApi) {
         if (flag >= 0) {
           const value = words[flag + 1] as Profile | undefined;
           if (!value || !["lean-proof", "lean-research", "ts-code", "equivalence"].includes(value)) {
-            ctx.ui.notify("pipe: --profile needs one of lean-proof, lean-research, ts-code, equivalence", "warn");
+            say(ctx, "pipe: --profile needs one of lean-proof, lean-research, ts-code, equivalence", "warn");
             return;
           }
           profile = value;
@@ -221,25 +227,25 @@ export default function (pi: PiApi) {
         }
         const requirement = words.join(" ").trim();
         if (!requirement) {
-          ctx.ui.notify("usage: /pipe new [--profile <p>] [--wait] <requirement text>", "warn");
+          say(ctx, "usage: /pipe new [--profile <p>] [--wait] <requirement text>", "warn");
           return;
         }
         const { runDir, state } = await createRun({ repo, requirement, profile, baseRef: projectBaseRef(repo) });
-        ctx.ui.notify("pipe: started " + state.run + " (" + profile + ") in " + runDir, "info");
+        say(ctx, "pipe: started " + state.run + " (" + profile + ") in " + runDir, "info");
         await start(ctx, runDir, "start", undefined, wait);
         return;
       }
       if (sub === "status") {
         const runDir = rest[0] ? path.join(runsRoot(repo), rest[0]) : await latestRun(repo);
         if (!runDir) {
-          ctx.ui.notify("pipe: no runs in this project", "warn");
+          say(ctx, "pipe: no runs in this project", "warn");
           return;
         }
         const state = await loadState(runDir);
         const items = state.items.map((i) => i.id + ":" + i.status).join(" ") || "(planned yet?)";
         const dead = stale(state, tickBudget(repo));
         const note = dead ? " · " + stallNote(state, Date.now()) + ", resume or cancel it" : "";
-        ctx.ui.notify(state.run + " [" + state.status + "] ticks=" + state.ticks + " · " + items + note, dead ? "warn" : "info");
+        say(ctx, state.run + " [" + state.status + "] ticks=" + state.ticks + " · " + items + note, dead ? "warn" : "info");
         return;
       }
       if (sub === "runs") {
@@ -254,13 +260,13 @@ export default function (pi: PiApi) {
           const note = " · " + stallNote(state, Date.now());
           rows.push(state.run + " [" + state.status + "] ticks=" + state.ticks + note + " · " + (live.map((i) => i.id + ":" + i.status).join(" ") || "-"));
         }
-        ctx.ui.notify(rows.join("\n") || "pipe: no runs in this project", rows.length > 0 ? "info" : "warn");
+        say(ctx, rows.join("\n") || "pipe: no runs in this project", rows.length > 0 ? "info" : "warn");
         return;
       }
       if (sub === "retry") {
         const runDir = await latestRun(repo);
         if (!runDir) {
-          ctx.ui.notify("pipe: no runs in this project", "warn");
+          say(ctx, "pipe: no runs in this project", "warn");
           return;
         }
         // No item id: the first item that ran out of attempts, which is the usual case.
@@ -271,7 +277,7 @@ export default function (pi: PiApi) {
       if (sub === "resume") {
         const runDir = rest[0] ? path.join(runsRoot(repo), rest[0]) : await latestRun(repo);
         if (!runDir) {
-          ctx.ui.notify("pipe: no runs in this project", "warn");
+          say(ctx, "pipe: no runs in this project", "warn");
           return;
         }
         void start(ctx, runDir, "resume");
@@ -281,7 +287,7 @@ export default function (pi: PiApi) {
         const [id, ...value] = rest;
         const runDir = await latestRun(repo);
         if (!id || !runDir) {
-          ctx.ui.notify("usage: /pipe answer <question-id> <text>", "warn");
+          say(ctx, "usage: /pipe answer <question-id> <text>", "warn");
           return;
         }
         void start(ctx, runDir, "answer", { id, value: value.join(" ") });
@@ -290,18 +296,18 @@ export default function (pi: PiApi) {
       if (sub === "selftest") {
         const runDir = await latestRun(repo);
         if (!runDir) {
-          ctx.ui.notify("pipe: create a run first", "warn");
+          say(ctx, "pipe: create a run first", "warn");
           return;
         }
         const out = await fire(ctx, runDir, "selftest");
-        ctx.ui.notify(out ? out.report : "pipe: selftest failed", out ? "info" : "error");
+        say(ctx, out ? out.report : "pipe: selftest failed", out ? "info" : "error");
         return;
       }
       if (sub === "abort") {
         chains.forEach((c) => (c.stopped = true));
         const runDir = await latestRun(repo);
         if (!runDir) {
-          ctx.ui.notify("pipe: no runs in this project", "warn");
+          say(ctx, "pipe: no runs in this project", "warn");
           return;
         }
         const state = await loadState(runDir);
@@ -313,10 +319,10 @@ export default function (pi: PiApi) {
           controller.abort();
           pendingDecisions.delete(key);
         }
-        ctx.ui.notify("pipe: " + state.run + " cancelled", "warn");
+        say(ctx, "pipe: " + state.run + " cancelled", "warn");
         return;
       }
-      ctx.ui.notify("pipe: new | runs | status | retry | resume | answer | abort | selftest", "info");
+      say(ctx, "pipe: new | runs | status | retry | resume | answer | abort | selftest", "info");
     },
   });
 }
