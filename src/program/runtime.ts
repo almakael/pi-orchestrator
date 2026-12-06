@@ -264,12 +264,16 @@ const notSources = (f: string) => f !== "node_modules" && !f.startsWith("node_mo
 export async function changed(state: RunState, item: Item): Promise<string[]> {
   // -uall: without it git collapses a new directory into one entry and the gates never see the probe.
   const out = await sh("git -C " + q(worktree(state, item)) + " status --porcelain -uall", 30_000);
+  // A failing git prints an error where the paths should be, and parseStatus would read it as a file
+  // named after the message ("output)" comes from "(no output)"). Nothing changed is the honest answer.
+  if (out.exitCode !== 0) return [];
   return parseStatus(out.output).filter(notSources);
 }
 
 /** Tracked files the worktree changed in place; the spec stage is allowed to add, not to rewrite. */
 export async function rewritten(state: RunState, item: Item): Promise<string[]> {
   const out = await sh("git -C " + q(worktree(state, item)) + " status --porcelain -uall", 30_000);
+  if (out.exitCode !== 0) return [];
   return modified(out.output).filter(notSources);
 }
 
