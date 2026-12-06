@@ -44,6 +44,26 @@ bash scripts/eval.sh eval/controls.tsv "$HOME/eval-controls.tsv"
   (`spec_restored`, `spec_unchanged`) cannot have been weakened, so the reviewer's opinion only shows in
   the report and no longer sends an item back for a second proof.
 
+## Eval 17 (2026-12-04)
+
+Ten of ten at 9 ticks each, 60–90 s per task (the fastest batch so far), `untestable` refused at 4 ticks.
+
+`contradiction` merged once in five batches: the spec agent did not admit the contradiction in its
+questions and the file did not contain the word, so the text backstop saw nothing and the run picked a
+branch. A judgment by the same agent that writes the spec is the wrong place for this check.
+
+It moved to the plan stage, where the requirement is the only input, and the agent now has to **quote**
+the two clauses. The pipeline checks both quotes appear in the requirement verbatim, so an invented
+contradiction cannot park a real task:
+
+```
+plan.contradiction = [c1, c2]  ->  park if c1, c2 differ and both are substrings of the requirement
+```
+
+Measured on the same control, three runs on one build: `pass / settled / 1 tick / 20 s` three times.
+The prompt says a guess here is useless, and a test covers the case where the quotes are invented
+(the run proceeds normally).
+
 ## Eval 16 (2026-12-04)
 
 Ten of ten at 9 ticks (one at 10), 70–100 s per task, both controls `pass`: `contradiction` settled in
