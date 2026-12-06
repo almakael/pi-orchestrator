@@ -95,6 +95,12 @@ Set a host (or `user@host`) to build Lean over ssh, and share it with a bare mir
   mandatory formatter outside our fixtures), with the numbers that decided it.
 - `docs/commits.md` — what every kind of commit in a run means.
 
+## License
+
+AGPL-3.0-only. Copyright (C) 2026 almakael.
+
+The pipeline runs models through pi and pi-fabric; those are separate works under their own licenses.
+
 ## What this is not
 
 No web UI, no daemon, no DAG engine, no checkbox workflow, no second structured-output layer. If a
