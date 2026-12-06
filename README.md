@@ -26,26 +26,23 @@ threshold in code. A model that "feels done" cannot merge anything.
   theorems over the transition table; `npm run conformance` walks 6664 rows of TypeScript against the
   Lean model on every `verify`, and the pipeline runs that same check as a hard gate on itself.
 
-## Status
-
-Measured, not claimed:
-
-| what | result |
-|---|---|
-| eval batch (`eval/`): 10 tasks + 2 refusal controls | 10/10 tasks merged, 9 ticks, 60–90 s per task; both controls refused (the contradiction one at 1 tick, measured 3/3 after the quote check) |
-| self-run (pipeline edits itself) | 9 ticks, 491 s: wrote a new gate, wired it, added 83 lines of tests, merged, `verify` green |
-| unit tests | 134 |
-| conformance | 6664 rows (1560 walks, 1248 item steps), TypeScript and Lean agree |
-
-Failing runs are part of the record: `docs/eval.md` keeps the runs that found real bugs, including
-the one where the pipeline merged a weakened spec and the fix that now forbids it.
-
 ## Install
 
-Requires Node >= 22 and pi with pi-fabric.
+What has to be on the machine:
+
+| what | why | needed for |
+|---|---|---|
+| Node >= 22 | the extension and the bundled pipeline run on it | always |
+| `pi` | the agent harness the pipeline is an extension of | always |
+| `pi-fabric` | programs, agents, approvals | always |
+| `git` | every item lives in a worktree and merges through a branch | always |
+| a POSIX shell | gates are shell commands | always |
+| Lean via `elan` | the toolchain `lake` uses | `lean-proof`, `lean-research`, `equivalence` |
+| `lean-fmt` for that toolchain | the formatting gate in `lean-proof` | `lean-proof` only |
 
 ```sh
-git clone <this repo> && cd pi-orchestrator
+git clone https://github.com/almakael/pi-orchestrator.git
+cd pi-orchestrator
 npm ci && npm run build
 ```
 
@@ -83,14 +80,12 @@ reports a contradiction is never auto-answered — the run parks instead of merg
 ## Config
 
 `.pi/pipe/config.json` in the target project; `config.example.json` here is the full shape.
-The defaults are safe on one machine: `leanHost: "local"` means the Lean toolchain is where pi runs.
-Set `leanHost` to a host or `user@host` to build over ssh, key-based only (`BatchMode`, no password
-prompt). `remoteRoot` is where that host keeps the bare mirror and the run worktrees: an absolute path
-there, or a path relative to the project root (`".pi/pipe/remote"`, the default).
+Everything runs on the machine where pi runs: the Lean toolchain, the project's own scripts and the
+gates. There is no remote execution path to configure.
 
 ## Docs
 
-- `AGENTS.md` — how it works, stage by stage, and what it refuses to become.
+- `AGENTS.md` — the invariants in one page, and what it refuses to become.
 - `docs/running.md` — running the eval, one Lean task, a self-run, and how to read a run.
 - `docs/eval.md` — every eval batch with its numbers and the bugs it found.
 - `docs/limits.md` — tools that were measured and deliberately not adopted (ESLint, Pantograph, a

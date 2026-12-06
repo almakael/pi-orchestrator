@@ -221,7 +221,7 @@ describe("no_todo gate", () => {
     const gate = shellGates("ts-code", "proof").find((g) => g.name === "no_todo");
     expect(gate, "the ts-code proof stage must record a gate named no_todo").toBeDefined();
     expect(gate!.risk, "a TODO in what the prover wrote has to stop the merge, so the gate is hard").toBe("hard");
-    expect(gate!.where, "a ts-code gate runs where the project's own scripts run").toBe("local");
+    expect(gate!.timeoutMs, "a scan of the changed files is seconds, not minutes").toBeLessThanOrEqual(60_000);
   });
 
   it("stays green when the item changed nothing at all", () => {

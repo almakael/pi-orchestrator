@@ -24,8 +24,6 @@ interface World {
   mergeLocked: number;
   /** Merge fails with a real content conflict, and git names this file. */
   mergeConflict: string | null;
-  /** Pushes to the shared mirror that fail with a ref lock, as a second item would cause. */
-  pushLocked: number;
   planItems: string[];
   concurrency: number;
   /** Files of the item already exist on the base branch, so git reports them modified, not new. */
@@ -115,7 +113,7 @@ function world(over: Partial<World> = {}): World {
     files: new Map([
       ["/repo/.pi/pipe/config.json", JSON.stringify(ts
         ? { profile: "ts-code", concurrency: over.concurrency ?? 1, tickBudgetMs: 600000, agentTimeoutMs: 300000, commands: { build: "x", checkFile: "y", lint: "z", localBuild: "npm run -s typecheck", localTest: "npm test" } }
-        : { leanHost: "lean", concurrency: over.concurrency ?? 1, tickBudgetMs: 600000, agentTimeoutMs: 300000, proofAttempts: over.proofAttempts ?? 1, hypothesis: { enabled: over.hypothesis ?? false } })],
+        : { concurrency: over.concurrency ?? 1, tickBudgetMs: 600000, agentTimeoutMs: 300000, proofAttempts: over.proofAttempts ?? 1, hypothesis: { enabled: over.hypothesis ?? false } })],
       ...(ts ? [["/repo/.pi/pipe/work/r-1/t1/test/t1.test.ts", "import { test } from \"node:test\";\n" + [1, 2, 3, 4].map((n) => "test(\"case " + n + "\", () => {});\n").join("")] as [string, string]] : []),
       [STATE_PATH, JSON.stringify(state)],
       ...readdirSync(new URL("../prompts/", import.meta.url)).map((name): [string, string] => [
@@ -142,7 +140,6 @@ function world(over: Partial<World> = {}): World {
     tamper: false,
     mergeLocked: 0,
     mergeConflict: null,
-    pushLocked: 0,
     planItems: ["t1"],
     concurrency: 1,
     trackedSpecs: false,
@@ -188,13 +185,6 @@ function shell(w: World, command: string): { exitCode: number; output: string } 
   if (is("test -d") && is("&& echo present")) return { exitCode: 0, output: "present" };
   if (is("worktree add") || is("rev-parse HEAD")) return { exitCode: 0, output: "commit123" };
   if (is("diff --name-only --diff-filter=U")) return { exitCode: w.mergeConflict ? 0 : 0, output: w.mergeConflict ?? "" };
-  if (is("push --force")) {
-    if (w.pushLocked > 0) {
-      w.pushLocked -= 1;
-      return { exitCode: 1, output: "error: cannot lock ref 'refs/heads/pipe/x': Unable to create lock file: File exists" };
-    }
-    return { exitCode: 0, output: "" };
-  }
   if (is("merge --no-ff")) {
     if (w.mergeConflict) return { exitCode: 1, output: "CONFLICT (content): Merge conflict in " + w.mergeConflict };
     if (w.mergeLocked > 0) {
@@ -546,14 +536,6 @@ describe("pipeline program", () => {
     await settle(code, w);
     expect(w.state.items[0]!.status).toBe("escalated");
     expect(w.state.items[0]!.blockedBy.join(" ")).toContain("Demo/Basic.lean");
-  });
-
-  it("waits out a locked mirror instead of failing the gate", async () => {
-    const code = await bundle();
-    const w = world({ pushLocked: 2 });
-    await settle(code, w);
-    expect(w.state.items[0]!.status).toBe("done");
-    expect(w.commands.filter((c) => c.includes("push --force")).length).toBeGreaterThanOrEqual(3);
   });
 
   it("advances independent items inside one tick", async () => {

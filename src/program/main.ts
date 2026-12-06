@@ -7,9 +7,7 @@ import { allDone, answerQuestion, digest, layout, modified, openQuestions, overl
 import { specImports, withSpecGlobs } from "../shared/lakefile.js";
 import type { GateResult, Item, RunState, Stage, TickOutput } from "../shared/types.js";
 import {
-  START, SLACK_MS, makeItem, q, sh, isLocalLean, remote, readText, writeText, slug, worktree, branchOf, remoteDir, loadConfig, loadState, saveState, event, ensureWorktree, syncRemote, runGate, gateVars, stageGates, hardRed, record, move, selftest, absorbQuestions, assumed, question, commit, changed, rewritten, wireSpec, prompt, promptBody, SPEC_VERDICTS, specVerdict, changeVerdict, nextPlan,
-  setLimits,
-} from "./runtime.js";
+  START, SLACK_MS, makeItem, q, sh, readText, writeText, slug, worktree, branchOf, loadConfig, loadState, saveState, event, ensureWorktree, runGate, gateVars, stageGates, hardRed, record, move, selftest, absorbQuestions, assumed, question, commit, changed, rewritten, wireSpec, prompt, promptBody, SPEC_VERDICTS, specVerdict, changeVerdict, nextPlan, setLimits } from "./runtime.js";
 import { runAgent } from "./runtime.js";
 import { stageSpec, stageSpecReview } from "./stages/spec.js";
 import { stageProof, stageAntiTamper } from "./stages/proof.js";

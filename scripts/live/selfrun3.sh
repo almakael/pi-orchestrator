@@ -3,7 +3,7 @@
 set -e
 rm -rf "$HOME/experiments/selfrun"
 mkdir -p "$HOME/experiments"
-# The server's own clone is the source: the github remote is private and needs a key on the box.
+# The local mirror is the source: a self-run must not depend on what is published.
 git clone -q "$HOME/pi-orchestrator" "$HOME/experiments/selfrun"
 cd "$HOME/experiments/selfrun"
 npm install --silent >/dev/null 2>&1

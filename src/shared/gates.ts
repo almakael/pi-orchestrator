@@ -18,8 +18,6 @@ export interface GateVars {
 export interface ShellGate {
   name: string;
   risk: GateRisk;
-  /** "remote" runs on leanHost (locally when leanHost is "local"). */
-  where: "local" | "remote";
   timeoutMs: number;
   /** "fail" inverts the verdict: success means the gate is red (triviality probe). */
   expect?: "pass" | "fail";
@@ -32,7 +30,6 @@ const quote = (files: string[]) => files.map((f) => "'" + f + "'").join(" ");
 const probeNotTrivial: ShellGate = {
   name: "probe_not_trivial",
   risk: "hard",
-  where: "remote",
   expect: "fail",
   timeoutMs: 300_000,
   command: (v) => (v.probeFile ? v.checkFile + " '" + v.probeFile + "'" : "echo 'no probe file was written' && false"),
@@ -42,7 +39,6 @@ const probeNotTrivial: ShellGate = {
 const specBuild: ShellGate = {
   name: "spec_build",
   risk: "hard",
-  where: "remote",
   timeoutMs: 600_000,
   command: (v) => {
     const modules = v.specFiles.map((f) => f.replace(/\.lean$/, "").replace(/\//g, "."));
@@ -53,7 +49,6 @@ const specBuild: ShellGate = {
 const specTypecheck: ShellGate = {
   name: "spec_typecheck",
   risk: "hard",
-  where: "remote",
   timeoutMs: 240_000,
   command: (v) => v.specFiles.map((f) => v.checkFile + " '" + f + "'").join(" && ") || "echo 'no spec file was written' && false",
 };
@@ -61,7 +56,6 @@ const specTypecheck: ShellGate = {
 const proofTypecheck: ShellGate = {
   name: "proof_typecheck",
   risk: "hard",
-  where: "remote",
   timeoutMs: 600_000,
   command: (v) => v.proofFiles.map((f) => v.checkFile + " '" + f + "'").join(" && ") || "echo 'no proof file was written' && false",
 };
@@ -69,13 +63,12 @@ const proofTypecheck: ShellGate = {
 const lintGate: ShellGate = {
   name: "lint",
   risk: "hard",
-  where: "remote",
   timeoutMs: 180_000,
   // Mandatory and self-correcting: the formatter rewrites the proof, its lint rules apply their own
   // fixes, and only then does the check decide. Running before proof_typecheck means the file that
   // gets typechecked, committed and merged is the formatted one, not a version that dies later.
-  // $HOME/.local/bin is where a hand-installed formatter lands and ssh runs no login shell; lean-fmt
-  // shells out to lean, so elan's directory matters as much as its own.
+  // $HOME/.local/bin is where a hand-installed formatter lands and a non-login shell does not read
+  // the profile; lean-fmt shells out to lean, so elan's directory matters as much as its own.
   command: (v) => {
     if (v.proofFiles.length === 0) return "true";
     const tool = v.lint;
@@ -90,7 +83,6 @@ const lintGate: ShellGate = {
 const fullBuild: ShellGate = {
   name: "build",
   risk: "hard",
-  where: "remote",
   timeoutMs: 900_000,
   command: (v) => v.build,
 };
@@ -98,7 +90,6 @@ const fullBuild: ShellGate = {
 const anchorsRun: ShellGate = {
   name: "anchors",
   risk: "hard",
-  where: "remote",
   timeoutMs: 600_000,
   command: (v) => (v.anchors ? v.checkFile + " '" + v.anchors + "'" : "echo 'no anchors file was written' && false"),
 };
@@ -106,7 +97,6 @@ const anchorsRun: ShellGate = {
 const tsTypecheck: ShellGate = {
   name: "typecheck",
   risk: "hard",
-  where: "local",
   timeoutMs: 300_000,
   command: (v) => v.localBuild,
 };
@@ -114,7 +104,6 @@ const tsTypecheck: ShellGate = {
 const tsTest: ShellGate = {
   name: "test",
   risk: "hard",
-  where: "local",
   timeoutMs: 600_000,
   command: (v) => v.localTest,
 };
@@ -122,7 +111,6 @@ const tsTest: ShellGate = {
 const tsConformance: ShellGate = {
   name: "conformance",
   risk: "hard",
-  where: "local",
   timeoutMs: 300_000,
   // The Lean model and the TypeScript table must agree; the proofs are worthless otherwise.
   // --if-present: a project without a conformance script is not silently failed by a missing file.
@@ -132,7 +120,6 @@ const tsConformance: ShellGate = {
 const tsNoTodo: ShellGate = {
   name: "no_todo",
   risk: "hard",
-  where: "local",
   timeoutMs: 60_000,
   // Only the files the item touched: a marker committed before it started is not its leftover, and a
   // worktree that changed nothing has nothing to answer for. The bracket keeps this declaration from
@@ -152,7 +139,6 @@ const tsNoTodo: ShellGate = {
 const tsVerify: ShellGate = {
   name: "verify",
   risk: "hard",
-  where: "local",
   timeoutMs: 1_200_000,
   command: () => "npm run --if-present -s verify",
 };

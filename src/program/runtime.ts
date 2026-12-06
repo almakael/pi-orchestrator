@@ -27,14 +27,6 @@ export async function sh(command: string, timeoutMs = 120_000): Promise<{ exitCo
   return { exitCode, output };
 }
 
-export const isLocalLean = (cfg: Config) => cfg.leanHost === "local";
-
-/** "local" leanHost means Pi already runs on the Lean box: no ssh, no mirror. */
-export async function remote(cfg: Config, command: string, timeoutMs: number) {
-  if (isLocalLean(cfg)) return sh(command, timeoutMs);
-  return sh("ssh -o BatchMode=yes -o ConnectTimeout=10 " + cfg.leanHost + " " + q(command), timeoutMs);
-}
-
 export async function readText(file: string): Promise<string> {
   return String(await pi.read({ path: file })).valueOf();
 }
@@ -61,12 +53,6 @@ export function worktree(state: RunState, item: Item): string {
 
 export function branchOf(state: RunState, item: Item): string {
   return "pipe/" + state.run + "/" + slug(item.id);
-}
-
-/** The Lean host's copy of an item's worktree. Lives under the project, never in /tmp. */
-export function remoteDir(cfg: Config, state: RunState, item: Item): string {
-  const root = cfg.remoteRoot.startsWith("/") ? cfg.remoteRoot : state.repo + "/" + cfg.remoteRoot;
-  return root + "/work/" + state.run + "/" + slug(item.id);
 }
 
 export async function loadConfig(repo: string): Promise<Config> {
@@ -149,39 +135,12 @@ export async function ensureWorktree(state: RunState, item: Item): Promise<{ ok:
   return { ok: true, detail: shared.exitCode === 0 ? "worktree ready" : "worktree ready, packages not shared: " + tail(shared.output) };
 }
 
-/** Mirror the branch to leanHost and reset the remote worktree to it. One ssh round trip. */
-export async function syncRemote(state: RunState, item: Item, cfg: Config): Promise<{ ok: boolean; detail: string }> {
-  if (isLocalLean(cfg)) return { ok: true, detail: "local lean" };
-  const repoName = state.repo.replace(/[\\\\/]+$/, "").split(/[\\\\/]/).pop() ?? "repo";
-  const root = cfg.remoteRoot.startsWith("/") ? cfg.remoteRoot : state.repo + "/" + cfg.remoteRoot;
-  const mirror = root + "/" + repoName + ".git";
-  const rwt = remoteDir(cfg, state, item);
-  const pushCmd = "git -C " + q(worktree(state, item)) + " push --force " + q(cfg.leanHost + ":" + mirror) + " " + q(branchOf(state, item));
-  // Every item pushes its branch to one shared mirror: two items at once can collide on a ref lock.
-  let pushed = await sh(pushCmd, 180_000);
-  for (let attempt = 0; attempt < 3 && pushed.exitCode !== 0 && /index\.lock|cannot lock ref|failed to lock/i.test(pushed.output); attempt++) {
-    await sh("sleep " + (1 + attempt), 10_000);
-    pushed = await sh(pushCmd, 180_000);
-  }
-  if (pushed.exitCode !== 0) return { ok: false, detail: "push failed: " + tail(pushed.output) };
-  const sync = [
-    "mkdir -p " + q(root + "/work"),
-    "if [ -d " + q(rwt) + " ]; then git -C " + q(rwt) + " fetch --quiet origin && git -C " + q(rwt) + " reset --hard --quiet FETCH_HEAD; "
-      + "else git clone --quiet --branch " + q(branchOf(state, item)) + " " + q(mirror) + " " + q(rwt) + "; fi",
-  ].join(" && ");
-  const done = await remote(cfg, sync, 300_000);
-  return { ok: done.exitCode === 0, detail: done.exitCode === 0 ? "remote synced" : tail(done.output) };
-}
 
-export async function runGate(gate: ShellGate, vars: GateVars, cfg: Config, state: RunState, item: Item): Promise<GateResult> {
+export async function runGate(gate: ShellGate, vars: GateVars, _cfg: Config, state: RunState, item: Item): Promise<GateResult> {
   const command = gate.command(vars);
-  if (gate.where === "remote") {
-    const synced = await syncRemote(state, item, cfg);
-    if (!synced.ok) return { name: gate.name, risk: gate.risk, verdict: "red", detail: synced.detail };
-  }
-  // Gates read the worktree, never the caller's cwd: both modes cd first. A "local" gate runs where
-  // pi runs — the project's own npm scripts are there, and a ts-code item never has a remote mirror.
-  const dir = gate.where === "local" || isLocalLean(cfg) ? worktree(state, item) : remoteDir(cfg, state, item);
+  // Gates read the item's worktree, never the caller's cwd: the project's scripts and the Lean package
+  // both live there, so one path serves every profile.
+  const dir = worktree(state, item);
   const result = await sh("cd " + q(dir) + " && " + command, gate.timeoutMs);
   const verdict = gate.name === "probe_not_trivial" ? judgeProbe(result) : judgeShell(result, gate.expect ?? "pass");
   return { name: gate.name, risk: gate.risk, verdict: verdict.verdict, detail: verdict.detail };

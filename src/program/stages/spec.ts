@@ -1,7 +1,7 @@
 // One stage of one item. Every function here is pure dispatch: state in, state out, no scheduler.
 import type { Config } from "../../shared/config.js";
 import type { GateResult, Item, RunState, TickOutput } from "../../shared/types.js";
-import { CONTRADICTION, repoMap, runAgent, question, agentDown, allDone, answerQuestion, assumed, logAgent, relativePath, absorbQuestions, branchOf, checkAxioms, checkProbes, changeVerdict, changed, commit, digest, event, extractTheorems, findAxioms, findSorry, gateVars, hardRed, isLocalLean, layout, loadConfig, loadState, modified, move, openQuestions, overlaps, parseStatus, prompt, promptBody, q, readText, readyBatch, record, remote, remoteDir, repairClaims, reportLine, retryItem, rewritten, runGate, saveState, scanProof, selftest, sh, slug, specVerdict, stageGates, START, SLACK_MS, stepItem, tail, theoremNames, wireSpec, worktree, writeText } from "../runtime.js";
+import { CONTRADICTION, repoMap, runAgent, question, agentDown, allDone, answerQuestion, assumed, logAgent, relativePath, absorbQuestions, branchOf, checkAxioms, checkProbes, changeVerdict, changed, commit, digest, event, extractTheorems, findAxioms, findSorry, gateVars, hardRed, layout, loadConfig, loadState, modified, move, openQuestions, overlaps, parseStatus, prompt, promptBody, q, readText, readyBatch, record, repairClaims, reportLine, retryItem, rewritten, runGate, saveState, scanProof, selftest, sh, slug, specVerdict, stageGates, START, SLACK_MS, stepItem, tail, theoremNames, wireSpec, worktree, writeText } from "../runtime.js";
 
 /**
  * The TypeScript spec stage: tests are the specification. There is no probe, no anchors and no Lean
@@ -157,7 +157,7 @@ async function scout(state: RunState, cfg: Config, home: string, item: Item): Pr
     // first, so they are stripped and Mathlib is imported once for every check.
     const body = anchor.split("\n").filter((l) => !/^\s*import\s/.test(l)).join("\n").trim();
     await writeText(worktree(state, item) + "/" + file, "import Mathlib\n\n" + body + "\n");
-    const out = await remote(cfg, "cd " + q(remoteDir(cfg, state, item)) + " && " + cfg.commands.checkFile + " " + q(file), 180_000);
+    const out = await sh("cd " + q(worktree(state, item)) + " && " + cfg.commands.checkFile + " " + q(file), 180_000);
     await sh("rm -f " + q(worktree(state, item) + "/" + file), 15_000);
     if (out.exitCode === 0) kept.push(anchor);
     else item.digests.droppedAnchors = (item.digests.droppedAnchors ?? "") + anchor + "\n";

@@ -4,10 +4,6 @@ import { PROFILES, type Profile, type RunState } from "./types.js";
 export interface Config {
   profile: Profile;
   baseRef: string;
-  /** ssh alias or user@host of the Debian box that owns Lean. */
-  leanHost: string;
-  /** Directory on leanHost holding the bare mirror and run worktrees. */
-  remoteRoot: string;
   concurrency: number;
   maxTicks: number;
   deadlineHours: number;
@@ -25,11 +21,11 @@ export interface Config {
   /** Review verdicts: a Jev model when available, a schema-bound agent otherwise. */
   review: { engine: "agent" | "jev" };
   commands: {
-    /** Authoritative build, run on leanHost through flock. */
+    /** Authoritative build, run through flock. */
     build: string;
-    /** Single-file check for fast iterations, run on leanHost. */
+    /** Single-file check for fast iterations. */
     checkFile: string;
-    /** Formatter/linter, run on leanHost. */
+    /** Formatter/linter. */
     lint: string;
     /** Node/TS build for the ts-code profile, run locally. */
     localBuild: string;
@@ -53,12 +49,6 @@ export interface Config {
 export const DEFAULT_CONFIG: Config = {
   profile: "lean-proof",
   baseRef: "main",
-  // "local" means the Lean toolchain is on this machine. A personal ssh alias must never be a
-  // shipped default: on any other host every Lean gate then fails with a DNS error that reads like
-  // a broken proof. Set a host or user@host here, or in .pi/pipe/config.json, to build remotely.
-  leanHost: "local",
-  /** Relative to the project root: the pipeline never writes outside the repo it works on. */
-  remoteRoot: ".pi/pipe/remote",
   concurrency: 2,
   maxTicks: 200,
   deadlineHours: 12,
@@ -121,12 +111,6 @@ export function parseConfig(raw: unknown): { ok: true; config: Config } | { ok: 
     const v = str(r.baseRef);
     if (!v) return { ok: false, error: "config.baseRef: expected a non-empty string" };
     c.baseRef = v;
-  }
-  for (const key of ["leanHost", "remoteRoot"] as const) {
-    if (r[key] === undefined) continue;
-    const v = str(r[key]);
-    if (!v) return { ok: false, error: "config." + key + ": expected a non-empty string" };
-    c[key] = v;
   }
   const bounded: Array<[keyof Config, number, number]> = [
     ["concurrency", 1, 4],

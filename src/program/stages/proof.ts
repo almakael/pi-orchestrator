@@ -1,7 +1,7 @@
 // One stage of one item. Every function here is pure dispatch: state in, state out, no scheduler.
 import type { Config } from "../../shared/config.js";
 import type { GateResult, Item, RunState, TickOutput } from "../../shared/types.js";
-import { repoMap, runAgent, agentDown, allDone, answerQuestion, assumed, logAgent, absorbQuestions, branchOf, checkAxioms, checkProbes, changeVerdict, changed, commit, digest, event, extractTheorems, findAxioms, findSorry, foreignFiles, gateVars, hardRed, isLocalLean, layout, loadConfig, loadState, modified, move, openQuestions, overlaps, parseStatus, prompt, promptBody, q, readText, readyBatch, record, remote, remoteDir, repairClaims, reportLine, retryItem, rewritten, runGate, saveState, scanProof, selftest, sh, slug, specVerdict, stageGates, START, SLACK_MS, stepItem, tail, theoremNames, wireSpec, worktree, writeText } from "../runtime.js";
+import { repoMap, runAgent, agentDown, allDone, answerQuestion, assumed, logAgent, absorbQuestions, branchOf, checkAxioms, checkProbes, changeVerdict, changed, commit, digest, event, extractTheorems, findAxioms, findSorry, foreignFiles, gateVars, hardRed, layout, loadConfig, loadState, modified, move, openQuestions, overlaps, parseStatus, prompt, promptBody, q, readText, readyBatch, record, repairClaims, reportLine, retryItem, rewritten, runGate, saveState, scanProof, selftest, sh, slug, specVerdict, stageGates, START, SLACK_MS, stepItem, tail, theoremNames, wireSpec, worktree, writeText } from "../runtime.js";
 
 /** Bash is only offered where a build genuinely needs iterating, and never to a ts-code prover by default. */
 export function proofShell(cfg: Config): "deny" | "unconfined" {
@@ -109,7 +109,7 @@ export async function stageProof(state: RunState, cfg: Config, home: string, ite
     const audit = "PipeAudit" + item.id.replace(/[^A-Za-z0-9]/g, "") + ".lean";
     const imports = [...new Set(lean.filter(isProof).map((f) => f.replace(/\.lean$/, "").replace(/\//g, ".")))];
     await writeText(worktree(state, item) + "/" + audit, imports.map((m) => "import " + m).join("\n") + "\n\n" + proved.map((n) => "#print axioms " + n).join("\n") + "\n");
-    const axiomsOut = await remote(cfg, "cd " + q(remoteDir(cfg, state, item)) + " && " + cfg.commands.checkFile + " " + q(audit), 300_000);
+    const axiomsOut = await sh("cd " + q(worktree(state, item)) + " && " + cfg.commands.checkFile + " " + q(audit), 300_000);
     await sh("rm -f " + q(worktree(state, item) + "/" + audit), 30_000);
     const axioms = checkAxioms(axiomsOut.output, cfg.axioms);
     gates.push({ name: "axioms", risk: "hard", verdict: axioms.ok ? "green" : "red", detail: axioms.unexpected.length > 0 ? "unexpected: " + axioms.unexpected.join(", ") : proved.length + " theorem(s) clean" });

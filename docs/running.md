@@ -1,7 +1,6 @@
 # Running it
 
-Everything below runs on the Lean box (the `lean` ssh alias from the prerequisites); the editing
-machine only writes code and reads logs.
+Everything below runs on the machine that has the toolchain; the pipeline never leaves it.
 
 ## Prerequisites, once
 
@@ -53,7 +52,7 @@ Prints status, every item, every gate with its verdict, and the last ticks.
 
 ## Cleaning up after a session
 
-`ssh lean /tmp/cleanup.sh` (source: `scripts/live/cleanup.sh`) removes experiment projects, task
+`bash /tmp/cleanup.sh` (source: `scripts/live/cleanup.sh`) removes experiment projects, task
 clones, formatter caches and `/tmp` scratch. It refuses to touch task clones while an eval is running.
 Why the mess exists at all: each experiment cloned a project into `~/repos` and nothing ever removed
 it, so the box accumulated 34 GB of throwaway Lean builds.
