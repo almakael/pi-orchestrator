@@ -85,6 +85,20 @@ reports a contradiction is never auto-answered — the run parks instead of merg
 | `equivalence` | two implementations agree on generated cases | — |
 
 
+### What the target project must have
+
+- a git repository with the branch named in `baseRef`; every item gets its own worktree and branch,
+  and the run merges back into `baseRef` only after every gate is green;
+- Lean items: `elan` and `lake` on `PATH`, a `lakefile.toml` (or `lakefile.lean`) and a
+  `lean-toolchain`. The dependency oleans are built once in the checkout — worktrees share
+  `.lake/packages` with it, so an item never rebuilds Mathlib;
+- paper items: `latexmk` on `PATH` (TinyTeX in a user directory is enough).
+
+The spec file under `Spec/` keeps its `sorry`: the prover may not edit it, so the proof goes into a
+new file that restates the statement (in a `namespace` when the name already exists). That is what
+makes `statements_proven` and `no_new_axiom` mean something — the statement that was checked is the
+one the spec committed, not the one the prover happened to write.
+
 ## Paper
 
 An item may ship a report next to its proof. Name it under `paper/`, cite proved names with
