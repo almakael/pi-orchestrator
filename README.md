@@ -84,7 +84,9 @@ reports a contradiction is never auto-answered — the run parks instead of merg
 
 `.pi/pipe/config.json` in the target project; `config.example.json` here is the full shape.
 The defaults are safe on one machine: `leanHost: "local"` means the Lean toolchain is where pi runs.
-Set a host (or `user@host`) to build Lean over ssh, and share it with a bare mirror under `remoteRoot`.
+Set `leanHost` to a host or `user@host` to build over ssh, key-based only (`BatchMode`, no password
+prompt). `remoteRoot` is where that host keeps the bare mirror and the run worktrees: an absolute path
+there, or a path relative to the project root (`".pi/pipe/remote"`, the default).
 
 ## Docs
 
