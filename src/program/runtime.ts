@@ -134,27 +134,33 @@ export async function logAgent(runDir: string, stage: string, item: Item, result
   await sh("mkdir -p " + q(runDir + "/logs") + " && cat >> " + q(runDir + "/logs/agents.ndjson") + " <<'PIPE_EOF'\n" + line + "PIPE_EOF", 15_000);
 }
 
+/** Both links are cheap and idempotent: a retry finds an existing worktree and still needs them,
+ *  and a worktree whose .lake was materialised by an earlier run must be repaired, not trusted. */
+async function shareLinks(state: RunState, dir: string): Promise<string> {
+  await shareNodeModules(state, dir);
+  if (!state.profile.startsWith("lean") && state.profile !== "equivalence") return "";
+  // A fresh worktree would rebuild every dependency from source: Mathlib means hours. The packages
+  // directory holds the already-fetched sources and their oleans, so share it with the main checkout.
+  const packages = state.repo + "/.lake/packages";
+  await sh("mkdir -p " + q(dir + "/.lake") + " && rm -rf " + q(dir + "/.lake/packages"), 30_000);
+  const shared = await linkDir(packages, dir + "/.lake/packages", 30_000);
+  return shared.exitCode === 0 ? "" : "packages not shared: " + tail(shared.output);
+}
+
 export async function ensureWorktree(state: RunState, item: Item): Promise<{ ok: boolean; detail: string }> {
   const dir = worktree(state, item);
   const probe = await sh("test -d " + q(dir) + " && echo present", 15_000);
   if (probe.output.includes("present")) {
-    await shareNodeModules(state, dir);
-    return { ok: true, detail: "worktree present" };
+    const trouble = await shareLinks(state, dir);
+    return { ok: true, detail: trouble === "" ? "worktree present" : "worktree present, " + trouble };
   }
   const created = await sh(
     "git -C " + q(state.repo) + " worktree add -b " + q(branchOf(state, item)) + " " + q(dir) + " " + q(state.baseRef),
     120_000,
   );
   if (created.exitCode !== 0) return { ok: false, detail: tail(created.output) };
-  // A fresh worktree would rebuild every dependency from source: Mathlib means hours. The packages
-  // directory holds the already-fetched sources and their oleans, so share it with the main checkout.
-  // Only a Lean project has one: a TypeScript item must not grow a .lake directory it never uses.
-  await shareNodeModules(state, dir);
-  if (!state.profile.startsWith("lean") && state.profile !== "equivalence") return { ok: true, detail: "worktree ready" };
-  const packages = state.repo + "/.lake/packages";
-  await sh("mkdir -p " + q(dir + "/.lake") + " && rm -rf " + q(dir + "/.lake/packages"), 30_000);
-  const shared = await linkDir(packages, dir + "/.lake/packages", 30_000);
-  return { ok: true, detail: shared.exitCode === 0 ? "worktree ready" : "worktree ready, packages not shared: " + tail(shared.output) };
+  const trouble = await shareLinks(state, dir);
+  return { ok: true, detail: trouble === "" ? "worktree ready" : "worktree ready, " + trouble };
 }
 
 
@@ -299,7 +305,11 @@ export async function commit(state: RunState, item: Item, message: string): Prom
 
 /** The linked node_modules is a symlink, so a `node_modules/` ignore rule does not cover it and git
  *  reports it as a stray file the item never wrote. */
-const notSources = (f: string) => f !== "node_modules" && !f.startsWith("node_modules/");
+// Build outputs are not the agent's edits: a Lean project that does not ignore .lake would otherwise
+// report thousands of oleans as files it wrote, and a node project the same for node_modules.
+const notSources = (f: string) =>
+  f !== "node_modules" && !f.startsWith("node_modules/") && !f.startsWith(".lake/") && !f.includes("/.lake/") &&
+  !/\.(olean|ilean|olean\.hash|ilean\.hash|c|hash)$/.test(f);
 
 export async function changed(state: RunState, item: Item): Promise<string[]> {
   // -uall: without it git collapses a new directory into one entry and the gates never see the probe.
