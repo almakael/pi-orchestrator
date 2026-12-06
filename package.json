@@ -1,6 +1,6 @@
 {
   "name": "pi-orchestrator",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "type": "module",
   "private": false,
   "license": "AGPL-3.0-only",
@@ -13,7 +13,15 @@
     "url": "https://github.com/almakael/pi-orchestrator/issues"
   },
   "description": "Deterministic pi-fabric pipeline: requirement -> spec -> proof -> anti-tamper -> review -> merge, with every pass/fail decision in code",
-   "keywords": ["pi", "pi-fabric", "lean", "agents", "orchestration", "pipeline", "verification"],
+  "keywords": [
+    "pi",
+    "pi-fabric",
+    "lean",
+    "agents",
+    "orchestration",
+    "pipeline",
+    "verification"
+  ],
   "engines": {
     "node": ">=22"
   },
