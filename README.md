@@ -1,5 +1,8 @@
 # pi-orchestrator
 
+[![CI](https://github.com/almakael/pi-orchestrator/actions/workflows/ci.yml/badge.svg)](https://github.com/almakael/pi-orchestrator/actions/workflows/ci.yml)
+[![Lean model](https://github.com/almakael/pi-orchestrator/actions/workflows/lean.yml/badge.svg)](https://github.com/almakael/pi-orchestrator/actions/workflows/lean.yml)
+
 A deterministic pipeline for [pi](https://pi.dev) + pi-fabric: one requirement goes in, and what comes
 out is merged only if every gate below it is green.
 
@@ -47,7 +50,11 @@ npm ci && npm run build
 ```
 
 Then point pi at the extension (`package.json` declares `pi.extensions`), or load it as a local
-package. fabric needs long ticks: a stage is an agent call, so give the executor minutes, not seconds
+package.
+
+Every push runs two checks: `CI` (types, the 135 unit tests, the bundle and its size limit) and
+`Lean model` (the enums generated from the TypeScript tables, the axiom audit, and the conformance
+walk against the proved model). Both are shell commands — no model, no API key. fabric needs long ticks: a stage is an agent call, so give the executor minutes, not seconds
 (see `AGENTS.md`).
 
 A tick is a program run; a run is many ticks; state lives in `<repo>/.pi/pipe/runs/<run>/state.json`,

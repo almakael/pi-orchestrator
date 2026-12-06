@@ -111,8 +111,8 @@ typechecked, committed and merged is the formatted one.
 
 ### A self-run that has to keep Lean in step (2026-12-04)
 
-`~/experiments/selfrun`, requirement: a new `hold` event in the transition table, with the Lean model
-and the generated enums updated. **done in 9 ticks, 230 s**, every hard gate green:
+A throwaway clone, requirement: a new `hold` event in the transition table, with the Lean model and
+the generated enums updated. **done in 9 ticks, 230 s**, every hard gate green:
 
 ```
 conformance  hard green  conformance ok: 6664 rows (1560 walks, 1248 item steps), TypeScript and Lean agree
