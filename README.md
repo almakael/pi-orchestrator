@@ -32,7 +32,7 @@ Measured, not claimed:
 
 | what | result |
 |---|---|
-| eval batch (`eval/`): 10 tasks + 2 refusal controls | 10/10 tasks merged, 2/2 controls refused, 9 ticks, 70–100 s per task |
+| eval batch (`eval/`): 10 tasks + 2 refusal controls | 10/10 tasks merged, 9 ticks, 60–90 s per task; both controls refused (the contradiction one at 1 tick, measured 3/3 after the quote check) |
 | self-run (pipeline edits itself) | 9 ticks, 491 s: wrote a new gate, wired it, added 83 lines of tests, merged, `verify` green |
 | unit tests | 134 |
 | conformance | 6664 rows (1560 walks, 1248 item steps), TypeScript and Lean agree |
