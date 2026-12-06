@@ -13,6 +13,9 @@ Rules:
   reason to merge; "they are related" is not.
 - one claim is one item: a definition, its statement, its proof, its check file and the import wiring
   belong to the same item. Splitting them gives several items that own Spec/<Name>.lean and fight each other.
+- a paper belongs to the item whose theorems it cites, even when several theorems share one paper:
+  `\leanref{Name}` is gated against the citing item's own Lean files, so a standalone paper item
+  would cite names it does not own and fail.
 - id: short ascii slug (a-z0-9_-), stable, no spaces.
 - files: repo-relative paths the item will create or change (estimate is fine, they are recorded).
 - Do not write any files. Do not run commands. Read only what you need to decide the split.
