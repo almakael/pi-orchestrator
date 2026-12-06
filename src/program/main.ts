@@ -47,10 +47,11 @@ async function plan(state: RunState, cfg: Config, home: string): Promise<TickOut
         },
         questions: { type: "array", items: { type: "string" } },
         assumptions: { type: "array", items: { type: "string" } },
+        contradiction: { type: "array", maxItems: 2, items: { type: "string" } },
       },
     },
   });
-  const value = result.value as { items: Array<{ id: string; title: string; files: string[] }>; questions?: string[]; assumptions?: string[] } | undefined;
+  const value = result.value as { items: Array<{ id: string; title: string; files: string[] }>; questions?: string[]; assumptions?: string[]; contradiction?: string[] } | undefined;
   if (result.status !== "completed" || !value?.items?.length) {
     // A rejected plan is retried while the run is young; a plan that keeps failing is a real dead end.
     if (state.ticks < 3) {
@@ -93,7 +94,16 @@ async function plan(state: RunState, cfg: Config, home: string): Promise<TickOut
     }
   }
   for (const note of repaired.notes) first.assumptions.push("shared claim kept by " + note.keeper + ": " + note.path);
-  const blocked = await absorbQuestions(state, first, cfg, value.questions ?? []);
+  // A requirement that cannot be satisfied must not be merged as a guess. The plan agent quotes the
+  // two clauses that cannot both hold, and both quotes have to appear in the requirement itself: an
+  // invented contradiction then cannot park a real task, which is what a free-form judgment did before.
+  const quotes = (value.contradiction ?? []).map((s) => s.trim()).filter((s) => s.length >= 8);
+  const contradictory =
+    quotes.length === 2 && quotes[0] !== quotes[1] && quotes.every((s) => state.requirement.includes(s));
+  if (contradictory) {
+    await question(state, first, "The requirement contradicts itself: \"" + quotes[0] + "\" and \"" + quotes[1] + "\". Which reading is correct?", null);
+  }
+  const blocked = contradictory || (await absorbQuestions(state, first, cfg, value.questions ?? []));
   await event(input.runDir, { kind: "plan", items: state.items.length, assumptions: first.assumptions });
   return {
     status: blocked ? "waiting_human" : "progress",

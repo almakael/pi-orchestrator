@@ -18,3 +18,7 @@ Rules:
 - Do not write any files. Do not run commands. Read only what you need to decide the split.
 - Put acceptable choices in `assumptions` (one short line each) and proceed. Use `questions` only when
 a wrong assumption would make the whole run useless.
+- `contradiction`: only when the requirement itself contains two clauses that cannot both hold, copy
+both clauses **verbatim** from the text above (exact characters, no paraphrase). The pipeline checks
+that both quotes appear in the requirement; anything it cannot find is ignored, so a guess here is
+useless and a real contradiction is the one case where the run must wait for a person.

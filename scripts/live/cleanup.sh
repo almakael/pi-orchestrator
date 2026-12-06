@@ -25,6 +25,8 @@ fi
 
 # 3. Build trees of tools that are already installed, their caches, and lake artifacts of deleted repos.
 rm -rf "$HOME/lean-fmt-src" "$HOME/fmt-test" "$HOME/.cache/lake"
+# Mathlib's olean cache belongs to projects this box no longer has; `lake exe cache get` restores it.
+rm -rf "$HOME/.cache/mathlib"
 find "$HOME/repos" "$HOME/pi-orchestrator/fixtures" -maxdepth 4 -name .lean-fmt-cache -type d -exec rm -rf {} + 2>/dev/null
 
 # 4. /tmp scratch from probing runs, keeping the eval launcher and the live log.

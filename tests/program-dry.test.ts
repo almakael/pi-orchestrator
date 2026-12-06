@@ -46,6 +46,8 @@ interface World {
   tsTestsPassEarly: boolean;
   /** The spec's own file admits the requirement contradicts itself. */
   contradiction: boolean;
+  /** The plan agent quotes two incompatible clauses; the pipeline checks the quotes against the text. */
+  planContradiction: string[] | null;
   /** The test file lands outside the project's tsconfig include, so the build never compiles it. */
   specOutsideBuild: boolean;
   /** The spec agent reports a contradiction in a question instead of writing it into the file. */
@@ -152,6 +154,7 @@ function world(over: Partial<World> = {}): World {
     proofCalls: 0,
     tsTestsPassEarly: false,
     contradiction: false,
+    planContradiction: null,
     specOutsideBuild: false,
     specAsksContradiction: false,
     proofAttempts: 1,
@@ -264,7 +267,14 @@ async function run(code: string, w: World, action = "start", answer?: { id: stri
       w.tasks.push(String(req.task ?? ""));
       if (req.name === "plan") {
         const files = (id: string) => (w.profile !== "ts-code" ? ["Spec/" + id + ".lean"] : id.endsWith("tests") ? ["test/" + id + ".test.ts"] : ["src/" + id + ".ts"]);
-        return { id: "a1", status: "completed", value: { items: w.planItems.map((id) => ({ id, title: "add two " + id, files: files(id) })) } };
+        return {
+          id: "a1",
+          status: "completed",
+          value: {
+            items: w.planItems.map((id) => ({ id, title: "add two " + id, files: files(id) })),
+            ...(w.planContradiction ? { contradiction: w.planContradiction } : {}),
+          },
+        };
       }
       if (w.profile === "ts-code" && req.name?.startsWith("spec-")) {
         return {
@@ -381,6 +391,24 @@ describe("ts-code pipeline", () => {
     const first = await run(code, w, "start");
     expect(first.report).toContain("only test files");
     expect(w.state.items.length).toBe(0);
+  });
+
+  it("parks a run whose plan quotes two clauses that cannot both hold", async () => {
+    const code = await bundle();
+    // The dry-world requirement is "prove that adding two to zero gives two": both quotes must be in it.
+    const w = world({ planContradiction: ["adding two to zero", "gives two"] });
+    await settle(code, w);
+    const item = w.state.items[0]!;
+    expect(item.status).not.toBe("done");
+    expect(w.state.questions[0]?.fallback).toBeNull();
+    expect(w.state.questions[0]?.text).toContain("adding two to zero");
+  });
+
+  it("ignores quotes the requirement does not contain", async () => {
+    const code = await bundle();
+    const w = world({ planContradiction: ["this clause is invented", "so is this one"] });
+    await settle(code, w);
+    expect(w.state.items[0]!.status).toBe("done");
   });
 
   it("leaves a contradiction question open for a person instead of proceeding", async () => {
