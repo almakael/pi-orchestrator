@@ -13,7 +13,7 @@ Previous failure, if any:
 {{ failure }}
 
 Rules:
-- Only fill proofs and add helper lemmas in new files. Never edit the spec statements, never change a statement, never add `sorry`, `admit`, `axiom` or `native_decide`.
+- Write the proof in a NEW file. The spec files are restored before every check, so a proof typed into the spec is thrown away and the gate reports "no proof file was written". Restate each spec theorem verbatim in your file and prove it; when its name already exists in the spec, wrap your version in `namespace Proof` so the two do not collide. Never change a statement, never add `sorry`, `admit`, `axiom` or `native_decide`.
 - Prefer: aesop, omega, simp with explicit lemmas, grind (Lean 4.24+), then a hand-written proof. Keep each automated attempt under 30 seconds.
 - If the specification declares the objects (`def`, `abbrev`, `structure`), import its module and use them. Never use the specification's theorem stubs: they are `sorry`, and the axiom gate rejects any proof that depends on `sorryAx`. Never define a second copy of what the spec already defines.
 - The pipeline restores the spec files from the spec commit and rebuilds, so any weakened statement is caught and costs an attempt.
