@@ -312,7 +312,9 @@ export async function commit(state: RunState, item: Item, message: string): Prom
 // report thousands of oleans as files it wrote, and a node project the same for node_modules.
 const notSources = (f: string) =>
   f !== "node_modules" && !f.startsWith("node_modules/") && !f.startsWith(".lake/") && !f.includes("/.lake/") &&
-  !/\.(olean|ilean|olean\.hash|ilean\.hash|c|hash)$/.test(f);
+  !/\.(olean|ilean|olean\.hash|ilean\.hash|c|hash)$/.test(f) &&
+  // A LaTeX run leaves these next to the source it built; they are the tool's notes, not the item's work.
+  !/\.(aux|log|fls|fdb_latexmk|synctex\.gz|out|toc|bbl|blg|nav|snm|vrb)$/.test(f);
 
 export async function changed(state: RunState, item: Item): Promise<string[]> {
   // -uall: without it git collapses a new directory into one entry and the gates never see the probe.
