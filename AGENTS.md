@@ -86,8 +86,7 @@ repaired at plan time - the first item in plan order keeps the file, the loser g
 - `/pipe runs` - every run in the project with its live items (the swarm view).
 - `/pipe retry [item] [hint]` - put an item that ran out of attempts back on the stage that escalated it,
   with a fresh budget. The hint is stored on the item and shown to the spec and proof agents.
-- `/pipe status [run]` - one run: status, ticks, item states.
-- `/pipe status [run]` - one line: run, status, ticks, items.
+- `/pipe status [run]` - one run: status, ticks, item states, and the reason each stalled item stalls.
 - `/pipe resume [run]` - continue after a stop, a crash or an answer.
 - `/pipe answer <id> <text>` - answer a parked question without the dialog.
 - `/pipe abort` - stop the chain and mark the run cancelled.

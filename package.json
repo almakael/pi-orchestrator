@@ -3,7 +3,8 @@
   "version": "1.0.0",
   "type": "module",
   "private": false,
-  "description": "Deterministic pi-fabric pipeline: requirement -> Lean spec -> proof -> anti-tamper -> review -> merge",
+  "description": "Deterministic pi-fabric pipeline: requirement -> spec -> proof -> anti-tamper -> review -> merge, with every pass/fail decision in code",
+   "keywords": ["pi", "pi-fabric", "lean", "agents", "orchestration", "pipeline", "verification"],
   "engines": {
     "node": ">=22"
   },
@@ -30,7 +31,7 @@
     "lean:audit": "node scripts/lean-audit.mjs"
   },
   "dependencies": {
-    "pi-fabric": "^0.140.0"
+    "pi-fabric": "^0.148.0"
   },
   "devDependencies": {
     "@types/node": "^24.3.0",

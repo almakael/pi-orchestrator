@@ -12,5 +12,5 @@ mkdir -p .pi/pipe
 cp "$HOME/pi-orchestrator/eval/selfrun-config.json" .pi/pipe/config.json
 grep -qx 'node_modules/' .gitignore 2>/dev/null || printf 'node_modules/\ndist/\n.pi/\n' >> .gitignore
 git add -A
-git -c user.name=almakael -c user.email=almakael@localhost commit -qm "selfrun: ts-code config"
+git -c user.name=pi-orchestrator -c user.email=pipe@localhost commit -qm "selfrun: ts-code config"
 echo "ready $(git log --oneline -1)"

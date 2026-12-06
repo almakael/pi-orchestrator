@@ -44,6 +44,22 @@ bash scripts/eval.sh eval/controls.tsv "$HOME/eval-controls.tsv"
   (`spec_restored`, `spec_unchanged`) cannot have been weakened, so the reviewer's opinion only shows in
   the report and no longer sends an item back for a second proof.
 
+## Eval 16 (2026-12-04)
+
+Ten of ten at 9 ticks (one at 10), 70–100 s per task, both controls `pass`: `contradiction` settled in
+20 s on its first tick, `untestable` in 161 s on `spec_fails_before_proof` and `files_compiled`.
+
+Four defects were found by the runs before this one and fixed on the way:
+
+- an answered question kept the item's `blockedBy`, so a finished run read `incomplete/settled` while
+  the pipeline was still working. `answerQuestion` now releases the item;
+- a question saying "the requirement is self-contradictory" was auto-answered `proceed (unattended)`
+  and the item merged one branch of it. Such a question now waits for a person (`fallback: null`);
+- a spec file outside the project's `tsconfig` include never compiles, so `npm test` passed without
+  any implementation: `files_compiled` names it, and one compiled file is enough;
+- the eval harness read the state of the tick before the final one, which lost the red gate of an
+  escalated item.
+
 ## Baseline (2026-12-03)
 
 Ten of ten passed at 9 ticks each, 80–110 s per task, both controls `pass`: `contradiction` settled in

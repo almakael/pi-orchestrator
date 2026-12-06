@@ -1,6 +1,7 @@
 # Running it
 
-Everything below runs on the Debian box (`ssh lean`); the Windows side only edits code and reads logs.
+Everything below runs on the Lean box (the `lean` ssh alias from the prerequisites); the editing
+machine only writes code and reads logs.
 
 ## Prerequisites, once
 
