@@ -40,11 +40,32 @@ export function slug(id: string): string {
 }
 
 /** One worktree and one branch per item: two items never share a checkout. */
+/** A directory link the platform can really make. Windows junctions need no privilege and are
+ *  instant; Git Bash's `ln -s` without the symlink right silently *copies* the tree instead, which
+ *  for node_modules is thousands of files and a timeout. */
+let windows: boolean | undefined;
+/** `process` is not defined inside the kernel, so ask the shell once. */
+async function onWindows(): Promise<boolean> {
+  if (windows === undefined) {
+    const out = await sh("uname -s 2>/dev/null || echo none", 15_000);
+    windows = /mingw|msys|cygwin/i.test(out.output);
+  }
+  return windows;
+}
+
+export async function linkDir(target: string, link: string, timeoutMs = 60_000): Promise<{ exitCode: number; output: string }> {
+  const winPath = (p: string) => '"' + p.replace(/\//g, "\\") + '"';
+  const command = (await onWindows())
+    ? "cmd //c mklink //J " + winPath(link) + " " + winPath(target) + " 2>&1"
+    : "ln -sfn " + q(target) + " " + q(link);
+  return sh(command, timeoutMs);
+}
+
 /** node_modules is untracked, so a fresh worktree has none: tsc and vitest are then "not found"
  *  and every gate reads as a broken change. Share the main checkout's copy, as the selftest does. */
 async function shareNodeModules(state: RunState, dir: string): Promise<void> {
   if (state.profile !== "ts-code") return;
-  await sh("ln -sfn " + q(state.repo + "/node_modules") + " " + q(dir + "/node_modules"), 60_000);
+  await linkDir(state.repo + "/node_modules", dir + "/node_modules");
 }
 
 export function worktree(state: RunState, item: Item): string {
@@ -131,7 +152,8 @@ export async function ensureWorktree(state: RunState, item: Item): Promise<{ ok:
   await shareNodeModules(state, dir);
   if (!state.profile.startsWith("lean") && state.profile !== "equivalence") return { ok: true, detail: "worktree ready" };
   const packages = state.repo + "/.lake/packages";
-  const shared = await sh("mkdir -p " + q(dir + "/.lake") + " && rm -rf " + q(dir + "/.lake/packages") + " && ln -s " + q(packages) + " " + q(dir + "/.lake/packages"), 30_000);
+  await sh("mkdir -p " + q(dir + "/.lake") + " && rm -rf " + q(dir + "/.lake/packages"), 30_000);
+  const shared = await linkDir(packages, dir + "/.lake/packages", 30_000);
   return { ok: true, detail: shared.exitCode === 0 ? "worktree ready" : "worktree ready, packages not shared: " + tail(shared.output) };
 }
 

@@ -38,10 +38,14 @@ What has to be on the machine:
 | Node >= 22 | the extension and the bundled pipeline run on it | always |
 | `pi` | the agent harness the pipeline is an extension of | always |
 | `pi-fabric` | programs, agents, approvals | always |
+| pi-fabric executor runtime quickjs | reviewers run confined, and pi-fabric refuses a native executor (CPython or node-process) inside a confined agent | always |
 | `git` | every item lives in a worktree and merges through a branch | always |
 | a POSIX shell | gates are shell commands | always |
 | Lean via `elan` | the toolchain `lake` uses | `lean-proof`, `lean-research`, `equivalence` |
 | `lean-fmt` for that toolchain | the formatting gate in `lean-proof` | `lean-proof` only |
+
+Set executor.runtime to quickjs in fabric.json; on Windows the pipeline also uses junctions
+instead of symlinks, because Git Bash ln -s copies the tree when the symlink privilege is missing.
 
 ```sh
 git clone https://github.com/almakael/pi-orchestrator.git

@@ -416,7 +416,8 @@ describe("ts-code pipeline", () => {
     const code = await bundle();
     const w = world({ profile: "ts-code" });
     await settle(code, w);
-    expect(w.commands.some((c) => c.includes("ln -sfn") && c.includes("node_modules"))).toBe(true);
+    // Windows junctions instead of symlinks: Git Bash's `ln -s` copies node_modules and times out.
+    expect(w.commands.some((c) => (c.includes("ln -sfn") || c.includes("mklink //J")) && c.includes("node_modules"))).toBe(true);
   });
 
   it("flags a spec file the project's build never compiles", async () => {
