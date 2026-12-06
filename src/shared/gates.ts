@@ -13,6 +13,8 @@ export interface GateVars {
   /** The project's own scripts: a ts-code item is gated by the project, not by our defaults. */
   localBuild: string;
   localTest: string;
+  /** A report the item ships: it has to compile wherever the proof lives. */
+  paperFiles: string[];
 }
 
 export interface ShellGate {
@@ -78,6 +80,19 @@ const lintGate: ShellGate = {
       tool + " format --check " + files + " || { " + tool + " format " + files + " && " + tool + " check --fix " + files + " && " + tool + " format --check " + files + "; }"
     );
   },
+};
+
+const paperBuild: ShellGate = {
+  name: "paper_build",
+  risk: "hard",
+  timeoutMs: 600_000,
+  // Nothing to build is not a failure: only an item that ships a paper is asked to compile it.
+  command: (v) =>
+    v.paperFiles.length === 0
+      ? "true"
+      : v.paperFiles
+          .map((f) => "latexmk -pdf -halt-on-error -interaction=nonstopmode -outdir='" + ".paper-build/" + f.replace(/[^A-Za-z0-9._-]+/g, "-") + "' '" + f + "'")
+          .join(" && "),
 };
 
 const fullBuild: ShellGate = {
@@ -146,10 +161,10 @@ const tsVerify: ShellGate = {
 const GATES: Record<Profile, Partial<Record<"spec" | "proof" | "antiTamper" | "postMerge", ShellGate[]>>> = {
   // Anchors are written by the spec stage, so they are typechecked there: a broken anchors file
   // that only fails after the merge has already polluted main.
-  "lean-proof": { spec: [specBuild, probeNotTrivial, specTypecheck, anchorsRun], proof: [lintGate, proofTypecheck], antiTamper: [fullBuild], postMerge: [fullBuild, anchorsRun] },
+  "lean-proof": { spec: [specBuild, probeNotTrivial, specTypecheck, anchorsRun], proof: [lintGate, proofTypecheck], antiTamper: [fullBuild, paperBuild], postMerge: [fullBuild, anchorsRun] },
   // Research: Mathlib and Physlib bring their own style, so formatting is not a criterion here.
   // Every correctness gate stays identical to lean-proof; only the cosmetic one is dropped.
-  "lean-research": { spec: [specBuild, probeNotTrivial, specTypecheck, anchorsRun], proof: [proofTypecheck], antiTamper: [fullBuild], postMerge: [fullBuild, anchorsRun] },
+  "lean-research": { spec: [specBuild, probeNotTrivial, specTypecheck, anchorsRun], proof: [proofTypecheck], antiTamper: [fullBuild, paperBuild], postMerge: [fullBuild, anchorsRun] },
   equivalence: { proof: [proofTypecheck], antiTamper: [fullBuild], postMerge: [fullBuild] },
   "ts-code": { proof: [tsTypecheck, tsNoTodo, tsConformance], antiTamper: [tsTest], postMerge: [tsTypecheck, tsTest, tsVerify, tsConformance] },
 };

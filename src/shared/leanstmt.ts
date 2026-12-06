@@ -99,3 +99,13 @@ export function checkAxioms(output: string, allowed: string[]): AxiomReport {
   }
   return { ok: unexpected.size === 0, unexpected: [...unexpected].sort() };
 }
+
+/** A paper may cite only names the item really declares: \leanref{Foo.bar} resolves by its last part. */
+export function paperRefs(tex: string, lean: string): { refs: string[]; missing: string[] } {
+  const refs = [...tex.matchAll(/\\(?:leanref|lean)\{([^}]+)\}/g)].map((m) => m[1]!.trim()).filter(Boolean);
+  const declared = (name: string) => {
+    const bare = name.split(".").pop()!.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    return new RegExp("(?:^|[^\\w'])(?:theorem|lemma|def|abbrev|structure|class|instance|opaque)\\s+" + bare + "[\\s:({\\[]", "m").test(lean);
+  };
+  return { refs, missing: refs.filter((ref) => !declared(ref)) };
+}

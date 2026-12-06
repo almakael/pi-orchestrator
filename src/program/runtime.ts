@@ -1,10 +1,10 @@
 // The pipeline tick. Deterministic control flow; models only inside the four roles.
 import { parseConfig, type Config } from "../shared/config.js";
-import { transportError } from "../shared/state-core.js";
+import { foreignStyleOf, transportError } from "../shared/state-core.js";
 import { judgeProbe, judgeShell, shellGates, tail, type GateVars, type ShellGate } from "../shared/gates.js";
 // Stages import one facade: whatever the runtime does not own itself, it re-exports.
-export { allDone, answerQuestion, digest, foreignFiles, layout, makeItem, modified, nextPlan, openQuestions, overlaps, parseStatus, readyBatch, relativePath, repairClaims, reportLine, retryItem, stepItem, transportError } from "../shared/state-core.js";
-export { checkAxioms, checkProbes, extractTheorems, findAxioms, findSorry, theoremNames } from "../shared/leanstmt.js";
+export { allDone, answerQuestion, digest, foreignFiles, foreignStyleOf, layout, makeItem, modified, nextPlan, openQuestions, overlaps, parseStatus, readyBatch, relativePath, repairClaims, reportLine, retryItem, stepItem, transportError } from "../shared/state-core.js";
+export { checkAxioms, checkProbes, extractTheorems, findAxioms, findSorry, paperRefs, theoremNames } from "../shared/leanstmt.js";
 export { tail } from "../shared/gates.js";
 export { scanProof } from "../shared/tamper.js";
 import { checkAxioms, checkProbes, extractTheorems, findAxioms, findSorry, theoremNames } from "../shared/leanstmt.js";
@@ -181,12 +181,30 @@ export function gateVars(state: RunState, item: Item, cfg: Config): GateVars {
     localBuild: cfg.commands.localBuild,
     localTest: cfg.commands.localTest,
     lint: cfg.commands.lint,
+    paperFiles: item.files.filter((f) => f.endsWith(".tex")).sort(),
   };
+}
+
+/** Mathlib and Physlib bring their own style; a formatter that disagrees with their linter is churn,
+ *  and it did not finish a 117-line Physlib file in 120 s. Their projects are recognised by dependency. */
+export async function foreignStyle(repo: string): Promise<boolean> {
+  for (const file of ["lakefile.toml", "lakefile.lean", "lake-manifest.json"]) {
+    const text = await readText(repo + "/" + file).catch(() => "");
+    if (/mathlib|physlib/i.test(text)) return true;
+  }
+  return false;
 }
 
 export async function stageGates(profile: Config["profile"], stage: "spec" | "proof" | "antiTamper" | "postMerge", vars: GateVars, cfg: Config, state: RunState, item: Item): Promise<GateResult[]> {
   const out: GateResult[] = [];
-  for (const gate of shellGates(profile, stage)) out.push(await runGate(gate, vars, cfg, state, item));
+  const foreign = await foreignStyle(state.repo);
+  for (const gate of shellGates(profile, stage)) {
+    if (gate.name === "lint" && foreign) {
+      out.push({ name: gate.name, risk: gate.risk, verdict: "skipped", detail: "Mathlib/Physlib owns its style" });
+      continue;
+    }
+    out.push(await runGate(gate, vars, cfg, state, item));
+  }
   return out;
 }
 

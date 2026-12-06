@@ -7,7 +7,7 @@ import { NO_SHELL_GATES, judgeProbe, judgeShell, shellGates, tail, testsRan, typ
 import { PROFILES } from "../src/shared/types.js";
 import { DEFAULT_CONFIG, stale } from "../src/shared/config.js";
 import { proofShell } from "../src/program/stages/proof.js";
-import { foreignFiles } from "../src/shared/state-core.js";
+import { foreignFiles, foreignStyleOf } from "../src/shared/state-core.js";
 
 describe("judgeShell", () => {
   it("reads the JSON verdict line", () => {
@@ -39,7 +39,7 @@ describe("gate declarations", () => {
   });
 
   it("says why a gate has nothing to check instead of faking a failure", () => {
-    const vars = { repo: "/r", specFiles: [], proofFiles: [], anchors: "", probeFile: "", build: "lake build", checkFile: "lake env lean", lint: "lean-fmt", localBuild: "npm run typecheck", localTest: "npm test" };
+    const vars = { repo: "/r", specFiles: [], proofFiles: [], anchors: "", probeFile: "", build: "lake build", checkFile: "lake env lean", lint: "lean-fmt", localBuild: "npm run typecheck", localTest: "npm test", paperFiles: [] };
     const proof = shellGates("lean-proof", "proof").find((g) => g.name === "proof_typecheck")!;
     expect(proof.command(vars)).toContain("no proof file was written");
     const spec = shellGates("lean-proof", "spec").find((g) => g.name === "spec_typecheck")!;
@@ -48,7 +48,7 @@ describe("gate declarations", () => {
 
   it("quotes file names in commands", () => {
     const [gate] = shellGates("lean-proof", "proof");
-    const cmd = gate!.command({ repo: "/r", specFiles: ["Spec/A.lean"], proofFiles: ["Proo/A.lean"], anchors: "", probeFile: "", build: "lake build", checkFile: "lake env lean", lint: "lean-fmt", localBuild: "npm run typecheck", localTest: "npm test" });
+    const cmd = gate!.command({ repo: "/r", specFiles: ["Spec/A.lean"], proofFiles: ["Proo/A.lean"], anchors: "", probeFile: "", build: "lake build", checkFile: "lake env lean", lint: "lean-fmt", localBuild: "npm run typecheck", localTest: "npm test", paperFiles: [] });
     expect(cmd).toContain("'Proo/A.lean'");
   });
 });
@@ -75,7 +75,7 @@ describe("gate registry", () => {
 });
 
 describe("formatter gate", () => {
-  const vars = { repo: "/r", specFiles: [], proofFiles: ["Proo/A.lean"], anchors: "", probeFile: "", build: "lake build", checkFile: "lake env lean", lint: "lean-fmt", localBuild: "npm run -s typecheck", localTest: "npm test" };
+  const vars = { repo: "/r", specFiles: [], proofFiles: ["Proo/A.lean"], anchors: "", probeFile: "", build: "lake build", checkFile: "lake env lean", lint: "lean-fmt", localBuild: "npm run -s typecheck", localTest: "npm test", paperFiles: [] };
 
   it("is mandatory: a missing formatter fails instead of skipping", () => {
     const gate = shellGates("lean-proof", "proof").find((g) => g.name === "lint")!;
@@ -110,7 +110,7 @@ describe("conformance gate", () => {
   });
 
   it("follows the project's own scripts and tolerates a missing conformance script", () => {
-    const vars = { repo: "/r", specFiles: [], proofFiles: [], anchors: "", probeFile: "", build: "lake build", checkFile: "x", lint: "y", localBuild: "npm run -s typecheck", localTest: "npm test" };
+    const vars = { repo: "/r", specFiles: [], proofFiles: [], anchors: "", probeFile: "", build: "lake build", checkFile: "x", lint: "y", localBuild: "npm run -s typecheck", localTest: "npm test", paperFiles: [] };
     const byName = Object.fromEntries(shellGates("ts-code", "proof").map((g) => [g.name, g.command(vars)]));
     expect(byName.typecheck).toBe("npm run -s typecheck");
     expect(byName.conformance).toContain("--if-present");
@@ -203,7 +203,7 @@ describe("no_todo gate", () => {
   };
 
   const vars = (repo: string): GateVars =>
-    ({ repo, specFiles: [], proofFiles: [], anchors: "", probeFile: "", build: "lake build", checkFile: "lake env lean", lint: "lean-fmt", localBuild: "npm run -s typecheck", localTest: "npm test" }) as unknown as GateVars;
+    ({ repo, specFiles: [], proofFiles: [], anchors: "", probeFile: "", build: "lake build", checkFile: "lake env lean", lint: "lean-fmt", localBuild: "npm run -s typecheck", localTest: "npm test", paperFiles: [] }) as unknown as GateVars;
 
   // Judged exactly as the program judges a gate: the JSON verdict line, exit code authoritative.
   const noTodo = (repo: string): ReturnType<typeof judgeShell> => {
@@ -256,5 +256,21 @@ describe("no_todo gate", () => {
     put(join(repo, "src/math.ts"), "export const add = (a: number, b: number): number => a + b; // total\n");
     const verdict = noTodo(repo);
     expect(verdict.verdict, "the committed TODO in README.md is not the item's doing").toBe("green");
+  });
+});
+
+describe("paper gates", () => {
+  const base = { repo: "/r", specFiles: [], proofFiles: [], anchors: "", probeFile: "", build: "lake build", checkFile: "lake env lean", lint: "lean-fmt", localBuild: "npm run -s typecheck", localTest: "npm test" };
+
+  it("compiles a paper only when the item ships one", () => {
+    const gate = shellGates("lean-proof", "antiTamper").find((g) => g.name === "paper_build")!;
+    expect(gate.command({ ...base, paperFiles: [] })).toBe("true");
+    expect(gate.command({ ...base, paperFiles: ["paper/report.tex"] })).toContain("latexmk");
+  });
+
+  it("treats a Mathlib or Physlib project as owning its style", () => {
+    expect(foreignStyleOf('require mathlib from git "https://github.com/leanprover-community/mathlib4"')).toBe(true);
+    expect(foreignStyleOf('name = "Physlib"')).toBe(true);
+    expect(foreignStyleOf('name = "Demo"')).toBe(false);
   });
 });

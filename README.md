@@ -79,10 +79,24 @@ reports a contradiction is never auto-answered — the run parks instead of merg
 
 | profile | what it proves | notes |
 |---|---|---|
-| `lean-proof` | a Lean theorem, with probe, anchors, axioms and no `sorry` | needs `elan`, a toolchain, and `lean-fmt` |
+| `lean-proof` | a Lean theorem, with probe, anchors, axioms and no `sorry` | needs `elan` and a toolchain; `lean-fmt` is skipped when the project requires Mathlib or Physlib, because their style wins |
 | `lean-research` | a Lean result added to an existing project you do not control (Mathlib, a library you send patches to) | same correctness gates as `lean-proof`; the `lean-fmt` gate is off, because the project pins its own toolchain and its linter is the authority on style |
 | `ts-code` | tests are the specification; the prover makes them pass | no probe, no Lean artifacts |
 | `equivalence` | two implementations agree on generated cases | — |
+
+
+## Paper
+
+An item may ship a report next to its proof. Name it under `paper/`, cite proved names with
+`\leanref{Name}`, and two hard gates in `antiTamper` take it from there:
+
+- `paper_build` — `latexmk -pdf -halt-on-error` on every `.tex` the item owns;
+- `paper_refs` — every `\leanref{Name}` resolves to a `theorem`, `lemma`, `def`, `abbrev`,
+  `structure`, `class`, `instance` or `opaque` declared by this item's own Lean files
+  (a dotted name resolves by its last component).
+
+So the paper cannot cite a theorem that was never proved, and cannot quietly stop compiling.
+An item with no `paper/` pays nothing: both gates are green by default.
 
 ## Config
 

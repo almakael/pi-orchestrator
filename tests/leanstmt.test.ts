@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { checkAxioms, checkProbes, extractTheorems, findAxioms, findSorry } from "../src/shared/leanstmt.js";
+import { checkAxioms, checkProbes, extractTheorems, findAxioms, findSorry, paperRefs } from "../src/shared/leanstmt.js";
 
 const spec = `
 import Mathlib
@@ -68,5 +68,24 @@ describe("source checks", () => {
     const out = "'f' depends on axioms: [propext, Classical.choice, my_axiom]";
     expect(checkAxioms(out, ["propext", "Classical.choice"])).toEqual({ ok: false, unexpected: ["my_axiom"] });
     expect(checkAxioms(out, ["propext", "Classical.choice", "my_axiom"]).ok).toBe(true);
+  });
+});
+
+
+describe("paperRefs", () => {
+  it("accepts a paper that cites a declared theorem", () => {
+    const { refs, missing } = paperRefs("see \\leanref{SixDvdCubeSub} and \\leanref{Physlib.wkb_integral}", "theorem SixDvdCubeSub : 6 ∣ 1\ntheorem wkb_integral : True := trivial");
+    expect(refs).toEqual(["SixDvdCubeSub", "Physlib.wkb_integral"]);
+    expect(missing).toEqual([]);
+  });
+
+  it("flags a name the item never declared", () => {
+    const { missing } = paperRefs("\\leanref{Ghost}", "theorem real_one : True := trivial");
+    expect(missing).toEqual(["Ghost"]);
+  });
+
+  it("does not accept a mention inside a comment as a declaration", () => {
+    const { missing } = paperRefs("\\leanref{zeta_poles}", "theorem a : True := trivial\ntheorem zeta_poless_notes : True := trivial");
+    expect(missing).toEqual(["zeta_poles"]);
   });
 });

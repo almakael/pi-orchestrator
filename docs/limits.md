@@ -34,9 +34,10 @@ reason is not a preference:
 One more sampled Physlib file (117 lines) did not finish in 120 s, so the gate would also be
 unpredictable against Mathlib-scale imports.
 
-Decision: mandatory in `lean-proof`, exempt in `lean-research`, where the project owns its style and a
-formatter that disagrees with Mathlib's linter is a source of churn. Re-open if lean-fmt grows a
-Mathlib style mode or a build for the toolchain the project pins.
+Decision: mandatory in `lean-proof` for projects that do not depend on Mathlib or Physlib, and
+skipped by detection in both profiles when they do — the lakefile says so, and the formatter never
+runs against their style or their file sizes. Re-open if lean-fmt grows a Mathlib style mode or a
+build for the toolchain the project pins.
 
 ## Pantograph (2026-12-04)
 

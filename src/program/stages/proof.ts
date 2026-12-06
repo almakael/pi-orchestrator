@@ -1,7 +1,7 @@
 // One stage of one item. Every function here is pure dispatch: state in, state out, no scheduler.
 import type { Config } from "../../shared/config.js";
 import type { GateResult, Item, RunState, TickOutput } from "../../shared/types.js";
-import { repoMap, runAgent, agentDown, allDone, answerQuestion, assumed, logAgent, absorbQuestions, branchOf, checkAxioms, checkProbes, changeVerdict, changed, commit, digest, event, extractTheorems, findAxioms, findSorry, foreignFiles, gateVars, hardRed, layout, loadConfig, loadState, modified, move, openQuestions, overlaps, parseStatus, prompt, promptBody, q, readText, readyBatch, record, repairClaims, reportLine, retryItem, rewritten, runGate, saveState, scanProof, selftest, sh, slug, specVerdict, stageGates, START, SLACK_MS, stepItem, tail, theoremNames, wireSpec, worktree, writeText } from "../runtime.js";
+import { repoMap, runAgent, agentDown, allDone, answerQuestion, assumed, logAgent, absorbQuestions, branchOf, checkAxioms, checkProbes, changeVerdict, changed, commit, digest, event, extractTheorems, findAxioms, findSorry, foreignFiles, gateVars, hardRed, layout, loadConfig, loadState, modified, move, openQuestions, overlaps, paperRefs, parseStatus, prompt, promptBody, q, readText, readyBatch, record, repairClaims, reportLine, retryItem, rewritten, runGate, saveState, scanProof, selftest, sh, slug, specVerdict, stageGates, START, SLACK_MS, stepItem, tail, theoremNames, wireSpec, worktree, writeText } from "../runtime.js";
 
 /** Bash is only offered where a build genuinely needs iterating, and never to a ts-code prover by default. */
 export function proofShell(cfg: Config): "deny" | "unconfined" {
@@ -141,6 +141,14 @@ export async function stageProof(state: RunState, cfg: Config, home: string, ite
 export async function stageAntiTamper(state: RunState, cfg: Config, home: string, item: Item): Promise<TickOutput> {
   const vars = gateVars(state, item, cfg);
   const gates = await stageGates(cfg.profile, "antiTamper", vars, cfg, state, item);
+  // A report that cites a name the item never declared is a claim with nothing behind it.
+  if (vars.paperFiles.length > 0) {
+    const read = (f: string) => readText(worktree(state, item) + "/" + f).catch(() => "");
+    const tex = (await Promise.all(vars.paperFiles.map(read))).join("\n");
+    const lean = (await Promise.all([...vars.specFiles, ...vars.proofFiles].map(read))).join("\n");
+    const { refs, missing } = paperRefs(tex, lean);
+    gates.unshift({ name: "paper_refs", risk: "hard", verdict: missing.length === 0 ? "green" : "red", detail: missing.length > 0 ? "missing: " + missing.join(", ") : refs.length + " reference(s)" });
+  }
   record(item, gates);
   const red = hardRed(gates);
   if (red) {

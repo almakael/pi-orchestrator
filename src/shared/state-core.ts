@@ -171,6 +171,11 @@ export function answerQuestion(state: RunState, id: string, value: string): bool
   return true;
 }
 
+/** Mathlib and Physlib own their style: a formatter that disagrees with their linter is churn. */
+export function foreignStyleOf(...texts: string[]): boolean {
+  return texts.some((t) => /mathlib|physlib/i.test(t));
+}
+
 export interface SpecLayout {
   spec: string[];
   probe: string | null;
