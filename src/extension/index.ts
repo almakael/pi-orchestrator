@@ -33,7 +33,7 @@ interface Ctx {
 
 /** A headless `pi -p "/pipe ..."` has no UI to notify, so the same line also goes to stdout. */
 function say(ctx: Ctx, text: string, level: "info" | "warn" | "error"): void {
-  say(ctx, text, level);
+  ctx.ui.notify(text, level);
   if (!process.stdout.isTTY) console.log(text);
 }
 
