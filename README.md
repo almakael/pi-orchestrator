@@ -76,7 +76,7 @@ reports a contradiction is never auto-answered — the run parks instead of merg
 | profile | what it proves | notes |
 |---|---|---|
 | `lean-proof` | a Lean theorem, with probe, anchors, axioms and no `sorry` | needs `elan`, a toolchain, and `lean-fmt` |
-| `lean-research` | a Lean result in a project you do not own | formatter exempt, axioms configurable |
+| `lean-research` | a Lean result added to an existing project you do not control (Mathlib, a library you send patches to) | same correctness gates as `lean-proof`; the `lean-fmt` gate is off, because the project pins its own toolchain and its linter is the authority on style |
 | `ts-code` | tests are the specification; the prover makes them pass | no probe, no Lean artifacts |
 | `equivalence` | two implementations agree on generated cases | — |
 
