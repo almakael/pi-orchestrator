@@ -1,4 +1,4 @@
-# Eval harness
+# Runs: the eval harness and what it found
 
 Ten tasks with a known answer, plus negative controls, run against a fresh repo each.
 Purpose: turn "did it get worse?" into a number.
@@ -44,7 +44,7 @@ bash scripts/eval.sh eval/controls.tsv "$HOME/eval-controls.tsv"
   (`spec_restored`, `spec_unchanged`) cannot have been weakened, so the reviewer's opinion only shows in
   the report and no longer sends an item back for a second proof.
 
-## Eval 17 (2026-12-04)
+## Batch 17 (2026-12-04)
 
 Ten of ten at 9 ticks each, 60–90 s per task (the fastest batch so far), `untestable` refused at 4 ticks.
 
@@ -64,7 +64,7 @@ Measured on the same control, three runs on one build: `pass / settled / 1 tick 
 The prompt says a guess here is useless, and a test covers the case where the quotes are invented
 (the run proceeds normally).
 
-## Eval 16 (2026-12-04)
+## Batch 16 (2026-12-04)
 
 Ten of ten at 9 ticks (one at 10), 70–100 s per task, both controls `pass`: `contradiction` settled in
 20 s on its first tick, `untestable` in 161 s on `spec_fails_before_proof` and `files_compiled`.

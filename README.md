@@ -50,11 +50,7 @@ npm ci && npm run build
 ```
 
 Then point pi at the extension (`package.json` declares `pi.extensions`), or load it as a local
-package.
-
-Every push runs two checks: `CI` (types, the 135 unit tests, the bundle and its size limit) and
-`Lean model` (the enums generated from the TypeScript tables, the axiom audit, and the conformance
-walk against the proved model). Both are shell commands — no model, no API key. fabric needs long ticks: a stage is an agent call, so give the executor minutes, not seconds
+package. fabric needs long ticks: a stage is an agent call, so give the executor minutes, not seconds
 (see `AGENTS.md`).
 
 A tick is a program run; a run is many ticks; state lives in `<repo>/.pi/pipe/runs/<run>/state.json`,
@@ -94,7 +90,7 @@ gates. There is no remote execution path to configure.
 
 - `AGENTS.md` — the invariants in one page, and what it refuses to become.
 - `docs/running.md` — running the eval, one Lean task, a self-run, and how to read a run.
-- `docs/eval.md` — every eval batch with its numbers and the bugs it found.
+- `docs/runs.md` — the eval harness, and every batch with its numbers and the bugs it found.
 - `docs/limits.md` — tools that were measured and deliberately not adopted (ESLint, Pantograph, a
   mandatory formatter outside our fixtures), with the numbers that decided it.
 - `docs/commits.md` — what every kind of commit in a run means.
