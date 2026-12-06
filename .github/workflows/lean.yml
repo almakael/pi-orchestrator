@@ -5,7 +5,7 @@ name: Lean model
 on:
   push:
     branches: [main]
-    paths:
+    paths: &paths
       - "lean/**"
       - "src/shared/transitions.ts"
       - "src/shared/types.ts"
@@ -17,17 +17,7 @@ on:
       - "package-lock.json"
       - ".github/workflows/lean.yml"
   pull_request:
-    paths:
-      - "lean/**"
-      - "src/shared/transitions.ts"
-      - "src/shared/types.ts"
-      - "src/shared/state-core.ts"
-      - "scripts/conformance.mjs"
-      - "scripts/lean-audit.mjs"
-      - "scripts/gen-lean-enums.mjs"
-      - "tsconfig.build.json"
-      - "package-lock.json"
-      - ".github/workflows/lean.yml"
+    paths: *paths
 
 jobs:
   lean:
@@ -38,15 +28,15 @@ jobs:
         with:
           node-version: 22
           cache: npm
-      - name: Lean toolchain
-        # lean/lean-toolchain pins the version; elan installs exactly that one.
-        uses: leanprover/lean-action@v1
-        with:
-          lake-package-directory: lean
-          build: false
-          test: false
-          lint: false
+      - name: elan, with no default toolchain
+        # `lean/lean-toolchain` pins the version; elan reads it on the first call inside lean/.
+        run: |
+          curl -sSfL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --default-toolchain none
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
       - run: npm ci
+      - name: Build the TypeScript side
+        # gen:lean reads dist/shared/types.js: a stale or missing build would compare nothing.
+        run: npm run build
       - name: Enums in sync with the TypeScript tables
         run: npm run -s gen:lean -- --check
       - name: Lean audit
