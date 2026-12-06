@@ -1,0 +1,26 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+# What this checks is what a machine can check without a model or an API key: types, tests, the
+# bundle size, and (in lean.yml) that the Lean model still agrees with the TypeScript table.
+jobs:
+  node:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Types
+        run: npx tsc --noEmit
+      - name: Tests
+        run: npm test
+      - name: Bundle
+        # scripts/build.mjs fails on its own when the bundle passes its size limit.
+        run: npm run build

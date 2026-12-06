@@ -8,17 +8,21 @@ Everything below runs on the machine that has the toolchain; the pipeline never 
 - `lean-fmt` for that same toolchain, installed into `~/.local/bin`:
   `git clone --branch v4.36.0-fmt.2 https://github.com/jcreinhold/lean-fmt && make install`.
   The `lean-proof` profile treats a missing formatter as a failed gate, not a skip.
-- `~/repos/eval-base`: `scripts/live/mk-eval-base.sh` builds it once.
+- A base project for the eval batch: `scripts/live/mk-eval-base.sh` writes a throwaway repo with
+  `npm test` into `$EVAL_BASE`, by default `$HOME/.cache/pipe-eval/base`.
 
 ## A batch of tasks
 
 ```sh
-nohup setsid /tmp/run-eval.sh > /tmp/eval.log 2>&1 < /dev/null &
+scripts/live/mk-eval-base.sh                              # once: the throwaway base project
+scripts/eval.sh eval/controls.tsv controls.tsv            # the two refusal controls first
+scripts/eval.sh eval/tasks.tsv results.tsv                # then the ten tasks
 ```
 
-`run-eval.sh` runs the controls, then the ten tasks, writing `~/eval-controls.tsv` and
-`~/eval-results2.tsv`. Expected on a healthy build: controls `pass`/`settled`, tasks `done` at
-9–10 ticks, 80–115 s each.
+Each line of a batch is `id, requirement, check, expect`. The harness clones the base into a fresh
+directory per task, starts a run, waits for a terminal status, then runs `check` in that clone and
+records what happened: `pass`, `fail`, `incomplete` or `false_positive`. Expected on a healthy build:
+controls `pass`/`settled`, tasks `done` at 9–10 ticks, 60–115 s each.
 
 ## One Lean task
 
@@ -28,7 +32,7 @@ for a terminal status. Lean pays a `lake` build per stage, so a task takes 3–6
 ## A self-run: the pipeline edits the orchestrator
 
 ```sh
-scripts/live/selfrun3.sh      # fresh clone in ~/experiments/selfrun with the ts-code config
+scripts/live/selfrun3.sh      # a fresh clone under ~/experiments with the ts-code config
 scripts/live/run-selfrun2.sh  # asks for the requirement and waits
 ```
 
@@ -44,18 +48,11 @@ root needs a `leanPackageRoot` setting that does not exist yet.
 ## Looking at a run
 
 ```sh
-python3 scripts/live/inspect-run.py ~/repos/eval-sum          # newest run there
-python3 scripts/live/inspect-run.py ~/repos/eval-sum r-mx9…   # a named run
+python3 scripts/live/inspect-run.py <project>          # its newest run
+python3 scripts/live/inspect-run.py <project> r-mx9…   # a named run
 ```
 
 Prints status, every item, every gate with its verdict, and the last ticks.
-
-## Cleaning up after a session
-
-`bash /tmp/cleanup.sh` (source: `scripts/live/cleanup.sh`) removes experiment projects, task
-clones, formatter caches and `/tmp` scratch. It refuses to touch task clones while an eval is running.
-Why the mess exists at all: each experiment cloned a project into `~/repos` and nothing ever removed
-it, so the box accumulated 34 GB of throwaway Lean builds.
 
 ## Environment
 

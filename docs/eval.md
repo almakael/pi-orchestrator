@@ -7,7 +7,7 @@ Purpose: turn "did it get worse?" into a number.
 
 `scripts/eval.sh [tasks.tsv] [results.tsv]` — for every row:
 
-1. clone `~/repos/eval-base` into `~/repos/eval-<id>` (a pristine repo, never a repo that already holds results),
+1. clone the base project into a fresh `eval-<id>` directory (a pristine repo, never one that already holds results),
 2. copy `eval/ts-config.json` into `.pi/pipe/config.json` — `.pi` is ignored in the base repo, and without the file a run starts with the Lean default profile,
 3. `npm install`, start `pi` in tmux, send `/pipe new <requirement>`,
 4. wait for a terminal status in `state.json` (20 minutes cap),

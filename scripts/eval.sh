@@ -3,7 +3,9 @@
 # usage: scripts/eval.sh [tasks.tsv] [results.tsv]
 set -u
 SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
-BASE="${EVAL_BASE:-$HOME/repos/eval-base}"
+# The base is a throwaway project, not a working copy: keep it out of where real repositories live.
+BASE="${EVAL_BASE:-$HOME/.cache/pipe-eval/base}"
+WORK="${EVAL_WORK:-${BASE%/base}}"
 TASKS="${1:-$HOME/pi-orchestrator/eval/tasks.tsv}"
 CFG="${EVAL_CFG:-$HOME/pi-orchestrator/eval/ts-config.json}"
 OUT="${2:-$HOME/eval-results.tsv}"
@@ -11,7 +13,7 @@ OUT="${2:-$HOME/eval-results.tsv}"
 while IFS=$'\t' read -r id requirement check expect; do
   expect="${expect:-done}"
   case "${id:-}" in ''|'#'*) continue ;; esac
-  repo="$HOME/repos/eval-$id"
+  repo="$WORK/eval-$id"
   rm -rf "$repo"
   git clone -q "$BASE" "$repo" || { echo "$id clone-failed"; continue; }
   cd "$repo" || exit 1

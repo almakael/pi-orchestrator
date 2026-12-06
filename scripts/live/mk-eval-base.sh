@@ -1,11 +1,12 @@
 #!/bin/sh
 set -e
-rm -rf "$HOME/repos/eval-base"
-mkdir -p "$HOME/repos/eval-base/src"
-cd "$HOME/repos/eval-base"
+BASE="${EVAL_BASE:-$HOME/.cache/pipe-eval/base}"
+rm -rf "$BASE"
+mkdir -p "$BASE/src"
+cd "$BASE"
 cat > package.json <<'EOF'
 {
-  "name": "eval-base",
+  "name": "pipe-eval-base",
   "version": "0.1.0",
   "private": true,
   "type": "module",

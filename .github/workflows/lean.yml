@@ -1,0 +1,55 @@
+name: Lean model
+
+# The proofs and the conformance walk are worth running only when something they talk about changed:
+# the Lean sources, the TypeScript transition table and types, or the scripts that compare them.
+on:
+  push:
+    branches: [main]
+    paths:
+      - "lean/**"
+      - "src/shared/transitions.ts"
+      - "src/shared/types.ts"
+      - "src/shared/state-core.ts"
+      - "scripts/conformance.mjs"
+      - "scripts/lean-audit.mjs"
+      - "scripts/gen-lean-enums.mjs"
+      - "tsconfig.build.json"
+      - "package-lock.json"
+      - ".github/workflows/lean.yml"
+  pull_request:
+    paths:
+      - "lean/**"
+      - "src/shared/transitions.ts"
+      - "src/shared/types.ts"
+      - "src/shared/state-core.ts"
+      - "scripts/conformance.mjs"
+      - "scripts/lean-audit.mjs"
+      - "scripts/gen-lean-enums.mjs"
+      - "tsconfig.build.json"
+      - "package-lock.json"
+      - ".github/workflows/lean.yml"
+
+jobs:
+  lean:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Lean toolchain
+        # lean/lean-toolchain pins the version; elan installs exactly that one.
+        uses: leanprover/lean-action@v1
+        with:
+          lake-package-directory: lean
+          build: false
+          test: false
+          lint: false
+      - run: npm ci
+      - name: Enums in sync with the TypeScript tables
+        run: npm run -s gen:lean -- --check
+      - name: Lean audit
+        run: npm run -s lean:audit
+      - name: Conformance
+        run: npm run -s conformance
