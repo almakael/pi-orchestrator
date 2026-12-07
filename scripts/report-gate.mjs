@@ -174,8 +174,28 @@ function latex(tex) {
   }
 }
 
+// Analytics first: a mathematical claim is a Lean lemma, or it is named here with a reason.
+// Silence is not a justification, so a missing file is red even when there is nothing to list.
+function noLean(dir) {
+  const path = join(dir, 'no-lean.json');
+  need(existsSync(path), 'work/' + basename(dir) + '/no-lean.json is missing: list every claim Lean does not prove, or an empty list');
+  let parsed;
+  try {
+    parsed = JSON.parse(readFileSync(path, 'utf8'));
+  } catch (error) {
+    throw new Missing('no-lean.json is not JSON: ' + String(error).slice(0, 120));
+  }
+  need(parsed && Array.isArray(parsed.claims), 'no-lean.json needs a "claims" array (empty is fine)');
+  parsed.claims.forEach((claim, i) => {
+    need(claim && typeof claim.text === 'string' && claim.text.trim() !== '', 'no-lean.json claims[' + i + '] needs text');
+    need(typeof claim.why === 'string' && claim.why.trim().length >= 12, 'no-lean.json claims[' + i + '] needs a why of at least 12 characters: "no lemma yet" is where the work goes, not a reason');
+  });
+  return parsed.claims.length;
+}
+
 function proof(item) {
   const dir = itemDir(item);
+  const claims = noLean(dir);
   const label = "work/" + basename(dir);
   const tex = join(cwd, "report", "report.tex");
   need(existsSync(tex), "report/report.tex is missing: a report item ships the section it wrote");

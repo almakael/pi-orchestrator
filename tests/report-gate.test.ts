@@ -20,6 +20,7 @@ const put = (root: string, path: string, text: string): void => {
 };
 
 interface Fixture {
+  noLean?: { claims: { text: string; why: string }[] } | null;
   /** The recorded numbers. The default is what run.sh prints for seed 1. */
   numbers?: Record<string, number>;
   tolerance?: Record<string, number>;
@@ -67,6 +68,8 @@ function fixture(over: Fixture = {}): string {
   if (over.tolerance !== undefined) put(root, "work/t1/numbers.tolerance.json", JSON.stringify(over.tolerance));
   if (over.figure !== false) put(root, "report/figs/sum.pdf", "%PDF-1.4\n");
   if (over.figure !== false) put(root, "work/t1/figs.py", over.namelessProducer ? "# draws the energy curve\n" : "# writes sum.pdf: the energy curve\n");
+  // Analytics first: the gate refuses an item that neither proves nor names its claims.
+  if (over.noLean !== null) put(root, "work/t1/no-lean.json", JSON.stringify(over.noLean ?? { claims: [] }) + "\n");
   put(root, "report/report.tex", over.tex ?? TEX);
   return root;
 }
@@ -172,6 +175,20 @@ describe("report gate: proof", () => {
     const verdict = gate(fixture({ tex }), "proof", "t1");
     expect(verdict.ok).toBe(false);
     expect(verdict.detail).toContain("invented");
+  });
+
+  it("refuses an item that neither proves a claim in Lean nor names it", () => {
+    const root = fixture({ noLean: null });
+    const verdict = gate(root, "proof", "t1");
+    expect(verdict.ok).toBe(false);
+    expect(verdict.detail).toContain("no-lean.json is missing");
+  });
+
+  it("refuses a listed claim that gives no reason worth reading", () => {
+    const root = fixture({ noLean: { claims: [{ text: "the leading term is exact", why: "none" }] } });
+    const verdict = gate(root, "proof", "t1");
+    expect(verdict.ok).toBe(false);
+    expect(verdict.detail).toContain("needs a why of at least 12 characters");
   });
 
   it("rejects an \\includegraphics target that does not exist", () => {
