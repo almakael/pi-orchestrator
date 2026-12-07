@@ -34,3 +34,29 @@ with a threshold in code. Long version of the why: `docs/`.
 
 No web UI, no daemon, no DAG engine, no checkbox workflow, no second structured-output layer, no
 per-stage config overrides. If a change needs one of those, it is not this package.
+
+## Analytics first, Lean for the physics
+
+This project exists for analysis, and the analysis is expected to end in Lean 4. A report item's
+mathematical claims (identities, coefficients, exponents, bounds, limits) are Lean lemmas; a
+script evaluates them, it does not establish them. A claim that cannot be formalized yet is
+listed in `no-lean.json` with a reason and tagged in the report, never left implicit.
+
+See `docs/analytics.md`: it states the gates that enforce this and the one thing Lean cannot do
+here (typecheck TypeScript, so the extension's own refactors are checked by `tsc`, `vitest` and
+`npm run verify`, not by Lean).
+
+## Change this package through this package
+
+Default: a change to the orchestrator is a `ts-code` item on the orchestrator repo, run through
+itself (`docs/running.md`, "A self-run"). The `verify` gate already refuses to merge such an item
+unless bundle, tests, Lean audit and conformance pass inside the worktree, so a self-edit cannot
+land unchecked.
+
+Fallback, and it must be stated as a fallback: when the pipeline cannot carry the change yet
+(the feature being added is the one the item would need, or a gate is broken), edit by hand —
+then, before closing, make the next change go through the pipeline again. Never leave the fallback
+as the habit: the point of the fallback is to restore the default, not to replace it.
+
+When a self-run is used, say which gates ran and what they printed. When the fallback is used,
+say why the run could not happen.
