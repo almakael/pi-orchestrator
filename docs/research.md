@@ -1,7 +1,9 @@
 # Research items
 
 Design notes for pipeline items whose product is a *report*: numbers, figures and prose,
-not a Lean declaration and not a code change. Status: proposal, nothing implemented.
+not a Lean declaration and not a code change. Status: the `report` profile is implemented — see
+"What is implemented" below for exactly which parts, and Open questions for the gaps. The rest of this
+file is the design it was built against, kept as written so the distance is visible.
 
 ## Why today's pipeline stops at the door
 
@@ -16,6 +18,36 @@ A report has one checkable core and one unverifiable shell:
 
 The first is what a pipeline can own. The second is what a human signs off on. The whole
 design below is about keeping the second from hiding inside the first.
+
+## What is implemented
+
+The profile is called `report` (the design below calls it `py`; the machine is the same, the name
+covers the whole item). What runs today:
+
+| design piece | built | where |
+|---|---|---|
+| profile `report` in every exhaustive `Record` | yes | `PROFILES`, `GATES`, `NO_SHELL_GATES`, config validation, `/pipe new --profile report` |
+| `numbers.json` is a flat `{key: number}` and a run that leaves none is red | yes | `scripts/report-gate.mjs spec`, declared as `report_spec` in the spec stage |
+| rerun compares to the recorded copy within a tolerance, per-key override | yes | `... evidence`, default `rtol = 1e-6`, override in `work/<item>/numbers.tolerance.json` |
+| a different seed must *not* reproduce | yes | `... evidence` runs twice, `SEED=<cfg.report.seed>` then `SEED+1`; identical numbers are red |
+| every figure has a producer | yes, by name | every `report/figs/<x>.pdf` needs a `.py`/`.mjs` under `work/<item>/` that mentions `<x>` |
+| `latexmk` exits 0, `\includegraphics` targets exist, `\num{key}` lint | yes | `... proof`, `report_proof` in the proof and post-merge stages; `latexmk` absent = skipped with a note |
+| numbers in prose that are not `\num{key}` | counted, not gated | the verdict detail says how many were seen |
+| computing run and writing run are separate | yes | spec stage uses `prompts/evidence.md` with a shell; proof stage uses `prompts/report.md` with no shell |
+| the writing run may not edit the artifacts | yes, by digest | `run.sh` + `numbers.json` digest taken at the end of `spec`, compared before the restore |
+| `too_weak` does not apply to a report | yes | the spec review is two deterministic gates instead: `evidence_numbers`, `report_cites` |
+
+Not built, and not hidden behind a green gate:
+
+- **no `ItemKind`**: the profile decides, so a run is all-report or all-Lean; a mixed run is not possible.
+- **figures are not regenerated**: provenance is a name match, not the content hash or the hash comment
+  the design proposes. A producer that mentions its figure but produces a different plot passes.
+- **empty `numbers.json`** (the explicitly qualitative item) is red: `spec` requires at least one number.
+- **the seed lives in config** (`config.report.seed`), not in the spec note; `spec.seed` is not a field.
+- **no artifacts manifest**: only `run.sh` and `numbers.json` are digested; figure files can be swapped
+  by the writing run without the gate noticing.
+- **no `atol`** and no variance: a stochastic estimator that reproduces within `rtol` is accepted, one
+  that does not is red, whatever its variance.
 
 ## Shape of a research item
 
@@ -118,6 +150,14 @@ Each milestone is a separate commit and leaves `npm run verify` green. M1 is use
 it turns today's "run the numbers" items into gated ones.
 
 ## Open questions
+
+- Nothing above is answered yet by the implementation: figures are compared by name, not by hash, and
+  the tolerance is one fixed `rtol` with no `atol` and no variance. The first is cosmetic; the second
+  is what decides whether a Monte Carlo report can pass honestly.
+- A mixed run (a report item next to a Lean item) needs an item-level kind. The profile currently
+  decides for the whole run, which is fine until one requirement asks for both.
+- The spec gate requires a number; the design allows an empty `numbers.json` for an explicitly
+  qualitative item. A manifest flag would be the honest way to allow it.
 
 - Tolerance policy for stochastic estimators: fixed `rtol` per key is crude for Monte Carlo;
   a per-key `atol` plus a stated variance is the honest option, and the gate can then compare

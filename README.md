@@ -83,6 +83,7 @@ reports a contradiction is never auto-answered — the run parks instead of merg
 | `lean-research` | a Lean result added to an existing project you do not control (Mathlib, a library you send patches to) | same correctness gates as `lean-proof`; the `lean-fmt` gate is off, because the project pins its own toolchain and its linter is the authority on style |
 | `ts-code` | tests are the specification; the prover makes them pass | no probe, no Lean artifacts |
 | `equivalence` | two implementations agree on generated cases | — |
+| `report` | the numbers reproduce and the LaTeX section cites only recorded numbers | needs `node`; `latexmk` for the build check, skipped with a note when absent; the gate script ships with this package |
 
 
 ### What the target project must have
@@ -111,6 +112,30 @@ An item may ship a report next to its proof. Name it under `paper/`, cite proved
 
 So the paper cannot cite a theorem that was never proved, and cannot quietly stop compiling.
 An item with no `paper/` pays nothing: both gates are green by default.
+
+## Report profile
+
+A research item — compute a quantity, plot it, write a LaTeX section — runs through the same stages with
+the numbers on one side and the prose on the other: the spec stage computes, the proof stage writes.
+
+```
+/pipe new --profile report "compute the DOS of the 2D tight-binding model and write the section"
+```
+
+| stage | the agent writes | the gate checks |
+|---|---|---|
+| spec | `work/<item>/run.sh`, `numbers.json`, the figure scripts, `spec.md` | `node scripts/report-gate.mjs spec <item>`: `run.sh` exists, `numbers.json` is a flat `{key: number}` with at least one key, `spec.md` names the quantity, the tolerance and the seed |
+| proof | `report/report.tex` from `numbers.json` alone | `... proof <item>`: `latexmk -pdf -interaction=nonstopmode` exits 0 (skipped with a clear note when `latexmk` is absent), every `\includegraphics` target exists, every `\num{key}` is a key of `numbers.json`; plain numbers outside `\num{}` are counted and reported, not gated |
+| anti-tamper | nothing | `... evidence <seed> <item>`: `run.sh` is rerun in a temp copy with `SEED=<seed>` and must reproduce the recorded numbers within `1e-6` relative (per key via `numbers.tolerance.json`); a second run with `SEED+1` must **differ**, or the gate says "numbers do not depend on the seed"; every `report/figs/*.pdf` needs a `.py`/`.mjs` under `work/<item>/` that mentions it |
+| post-merge | nothing | the section gate again, because a merge is where a figure path or a key breaks |
+
+The writing run gets no shell, and `run.sh` + `numbers.json` are restored from the evidence commit
+before the gates read them, so a writer cannot "fix" a number. `too_weak` does not apply to a report
+item: the spec review instead requires that the evidence recorded a number and that the text cites only
+recorded keys. `"report": {"seed": 1}` in the config sets the seed the gate injects.
+
+`scripts/report-gate.mjs` ships with this package, so a report project does not vendor a copy: it needs
+`node`, and `latexmk` for the build check.
 
 ## Config
 
