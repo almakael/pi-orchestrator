@@ -176,6 +176,31 @@ export function foreignStyleOf(...texts: string[]): boolean {
   return texts.some((t) => /mathlib|physlib/i.test(t));
 }
 
+/** A report item's numbers, as the gate and the writer read them: a flat map, or null when the file
+ *  is absent or not one. */
+export function reportNumbers(text: string): Record<string, number> | null {
+  if (text.trim() === "") return null;
+  try {
+    const raw = JSON.parse(text) as unknown;
+    if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return null;
+    const map = raw as Record<string, unknown>;
+    return Object.values(map).every((v) => typeof v === "number" && Number.isFinite(v)) ? (map as Record<string, number>) : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The keys a section quotes through \num{key}; a commented-out citation is not one. */
+export function citedKeys(tex: string): string[] {
+  const live = tex.split(String.fromCharCode(10)).map((line) => line.replace(/(^|[^\\])%.*$/, "$1")).join(String.fromCharCode(10));
+  const keys: string[] = [];
+  for (const match of live.matchAll(/\\num\{([^}]*)\}/g)) keys.push((match[1] ?? "").trim());
+  return [...new Set(keys)];
+}
+
+/** Where a report item keeps the evidence both halves of its profile read. */
+export const reportWork = (id: string) => "work/" + id;
+
 export interface SpecLayout {
   spec: string[];
   probe: string | null;

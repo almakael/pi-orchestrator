@@ -3,7 +3,7 @@ import { parseConfig, type Config } from "../shared/config.js";
 import { foreignStyleOf, transportError } from "../shared/state-core.js";
 import { judgeProbe, judgeShell, shellGates, tail, type GateVars, type ShellGate } from "../shared/gates.js";
 // Stages import one facade: whatever the runtime does not own itself, it re-exports.
-export { allDone, answerQuestion, digest, foreignFiles, foreignStyleOf, layout, makeItem, modified, nextPlan, openQuestions, overlaps, parseStatus, readyBatch, relativePath, repairClaims, reportLine, retryItem, stepItem, transportError } from "../shared/state-core.js";
+export { allDone, answerQuestion, citedKeys, digest, foreignFiles, foreignStyleOf, layout, makeItem, modified, nextPlan, openQuestions, overlaps, parseStatus, readyBatch, relativePath, repairClaims, reportLine, reportNumbers, reportWork, retryItem, stepItem, transportError } from "../shared/state-core.js";
 export { checkAxioms, checkProbes, extractTheorems, findAxioms, findSorry, paperRefs, theoremNames } from "../shared/leanstmt.js";
 export { tail } from "../shared/gates.js";
 export { scanProof } from "../shared/tamper.js";
@@ -191,6 +191,11 @@ export function gateVars(state: RunState, item: Item, cfg: Config): GateVars {
     localTest: cfg.commands.localTest,
     lint: cfg.commands.lint,
     paperFiles: item.files.filter((f) => f.endsWith(".tex")).sort(),
+    // The report gate ships with this package, not with the project being gated: a report repo should
+    // not have to vendor a copy that then drifts from the pipeline.
+    reportGate: input.home + "/scripts/report-gate.mjs",
+    itemId: item.id,
+    reportSeed: cfg.report.seed,
   };
 }
 
@@ -350,6 +355,11 @@ export async function wireSpec(dir: string, extra: string[] = []): Promise<strin
   await writeText(path, after);
   await sh("git -C " + q(dir) + " add lakefile.toml && git -C " + q(dir) + " -c user.name=pi-orchestrator -c user.email=pipe@localhost commit -q -m " + q("wire: spec library from imports"), 120_000);
   return modules.join(", ");
+}
+
+/** The evidence a writing run may not edit: run.sh and numbers.json, read as one string. */
+export async function reportArtifacts(dir: string, work: string): Promise<string> {
+  return (await Promise.all([work + "/run.sh", work + "/numbers.json"].map((f) => readText(dir + "/" + f).catch(() => "")))).join(String.fromCharCode(10));
 }
 
 export async function prompt(home: string, name: string): Promise<string> {

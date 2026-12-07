@@ -27,7 +27,7 @@ describe("judgeShell", () => {
 
 describe("gate declarations", () => {
   it("gives every profile a proof gate and no dangling stage", () => {
-    for (const profile of ["lean-proof", "lean-research", "equivalence", "ts-code"] as const) {
+    for (const profile of PROFILES) {
       expect(shellGates(profile, "proof").length).toBeGreaterThan(0);
       for (const gate of shellGates(profile, "proof")) expect(gate.name).toBeTruthy();
     }
@@ -71,6 +71,45 @@ describe("gate registry", () => {
         expect(new Set(names).size).toBe(names.length);
       }
     }
+  });
+});
+
+describe("report profile", () => {
+  const vars = {
+    repo: "/r",
+    specFiles: [],
+    proofFiles: [],
+    anchors: "",
+    probeFile: "",
+    build: "lake build",
+    checkFile: "lake env lean",
+    lint: "lean-fmt",
+    localBuild: "npm run -s typecheck",
+    localTest: "npm test",
+    paperFiles: ["report/report.tex"],
+    reportGate: "/pkg/scripts/report-gate.mjs",
+    itemId: "t1",
+    reportSeed: 7,
+  };
+
+  it("puts one gate in each shell stage, and none of them decorative", () => {
+    expect(shellGates("report", "spec").map((g) => g.name)).toEqual(["report_spec"]);
+    expect(shellGates("report", "proof").map((g) => g.name)).toEqual(["report_proof"]);
+    expect(shellGates("report", "antiTamper").map((g) => g.name)).toEqual(["report_evidence"]);
+    expect(shellGates("report", "postMerge").map((g) => g.name)).toEqual(["report_proof"]);
+    for (const stage of ["spec", "proof", "antiTamper", "postMerge"] as const) {
+      for (const gate of shellGates("report", stage)) expect(gate.risk).toBe("hard");
+    }
+  });
+
+  it("calls the packaged gate script with the item, and the seed for the rerun", () => {
+    expect(shellGates("report", "spec")[0]!.command(vars)).toBe("node '/pkg/scripts/report-gate.mjs' spec t1");
+    expect(shellGates("report", "proof")[0]!.command(vars)).toBe("node '/pkg/scripts/report-gate.mjs' proof t1");
+    expect(shellGates("report", "antiTamper")[0]!.command(vars)).toBe("node '/pkg/scripts/report-gate.mjs' evidence 7 t1");
+  });
+
+  it("gives a report writer no shell, so the numbers stay its input", () => {
+    expect(proofShell({ ...DEFAULT_CONFIG, profile: "report" })).toBe("deny");
   });
 });
 

@@ -44,6 +44,8 @@ export interface Config {
   allowNativeDecide: boolean;
   /** Extra extensions granted to research agents (e.g. donsetch). */
   agentExtensions: string[];
+  /** The report profile: the seed its evidence gate injects, so numbers that ignore it are red. */
+  report: { seed: number };
 }
 
 export const DEFAULT_CONFIG: Config = {
@@ -77,6 +79,9 @@ export const DEFAULT_CONFIG: Config = {
   // native_decide is honest but weaker: the kernel trusts compiled code instead of re-checking it.
   allowNativeDecide: false,
   agentExtensions: ["donsetch"],
+  // One fixed seed: the evidence gate reruns the script with this value and with seed+1, and a report
+  // whose numbers do not move between the two runs has hardcoded them.
+  report: { seed: 1 },
 };
 
 
@@ -195,6 +200,12 @@ export function parseConfig(raw: unknown): { ok: true; config: Config } | { ok: 
       return { ok: false, error: "config.hypothesis: expected { enabled: boolean }" };
     }
     c.hypothesis = { enabled: v.enabled };
+  }
+  if (r.report !== undefined) {
+    const v = r.report as Record<string, unknown>;
+    const seed = typeof v === "object" && v !== null ? num(v.seed, 0, 2_147_483_647) : null;
+    if (seed === null) return { ok: false, error: "config.report: expected { seed } as an integer in 0..2147483647" };
+    c.report = { seed };
   }
   if (r.keepWorktrees !== undefined) {
     if (typeof r.keepWorktrees !== "boolean") return { ok: false, error: "config.keepWorktrees: expected a boolean" };

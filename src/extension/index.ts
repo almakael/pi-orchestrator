@@ -21,7 +21,7 @@ function tickBudget(repo: string): number {
     return DEFAULT_CONFIG.tickBudgetMs;
   }
 }
-import type { Profile, Question, TickOutput } from "../shared/types.js";
+import { PROFILES, type Profile, type Question, type TickOutput } from "../shared/types.js";
 
 const HOME = fileURLToPath(new URL("../../", import.meta.url));
 const CODE = readFileSync(new URL("../program/pipeline.ts.txt", import.meta.url), "utf8");
@@ -52,7 +52,7 @@ const chains = new Map<string, Chain>();
 function projectProfile(repo: string): Profile {
   try {
     const raw = JSON.parse(readFileSync(path.join(repo, ".pi", "pipe", "config.json"), "utf8")) as { profile?: string };
-    return raw.profile && ["lean-proof", "lean-research", "ts-code", "equivalence"].includes(raw.profile) ? (raw.profile as Profile) : "lean-proof";
+    return raw.profile && PROFILES.includes(raw.profile as Profile) ? (raw.profile as Profile) : "lean-proof";
   } catch {
     return "lean-proof";
   }
@@ -216,8 +216,8 @@ export default function (pi: PiApi) {
         const flag = words.indexOf("--profile");
         if (flag >= 0) {
           const value = words[flag + 1] as Profile | undefined;
-          if (!value || !["lean-proof", "lean-research", "ts-code", "equivalence"].includes(value)) {
-            say(ctx, "pipe: --profile needs one of lean-proof, lean-research, ts-code, equivalence", "warn");
+          if (!value || !PROFILES.includes(value)) {
+            say(ctx, "pipe: --profile needs one of " + PROFILES.join(", "), "warn");
             return;
           }
           profile = value;

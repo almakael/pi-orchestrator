@@ -1,7 +1,7 @@
 // One stage of one item. Every function here is pure dispatch: state in, state out, no scheduler.
 import type { Config } from "../../shared/config.js";
 import type { GateResult, Item, RunState, TickOutput } from "../../shared/types.js";
-import { CONTRADICTION, repoMap, runAgent, question, agentDown, allDone, answerQuestion, assumed, logAgent, relativePath, absorbQuestions, branchOf, checkAxioms, checkProbes, changeVerdict, changed, commit, digest, event, extractTheorems, findAxioms, findSorry, gateVars, hardRed, layout, loadConfig, loadState, modified, move, openQuestions, overlaps, parseStatus, prompt, promptBody, q, readText, readyBatch, record, repairClaims, reportLine, retryItem, rewritten, runGate, saveState, scanProof, selftest, sh, slug, specVerdict, stageGates, START, SLACK_MS, stepItem, tail, theoremNames, wireSpec, worktree, writeText } from "../runtime.js";
+import { CONTRADICTION, citedKeys, reportArtifacts, reportNumbers, reportWork, repoMap, runAgent, question, agentDown, allDone, answerQuestion, assumed, logAgent, relativePath, absorbQuestions, branchOf, checkAxioms, checkProbes, changeVerdict, changed, commit, digest, event, extractTheorems, findAxioms, findSorry, gateVars, hardRed, layout, loadConfig, loadState, modified, move, openQuestions, overlaps, parseStatus, prompt, promptBody, q, readText, readyBatch, record, repairClaims, reportLine, retryItem, rewritten, runGate, saveState, scanProof, selftest, sh, slug, specVerdict, stageGates, START, SLACK_MS, stepItem, tail, theoremNames, wireSpec, worktree, writeText } from "../runtime.js";
 
 /**
  * The TypeScript spec stage: tests are the specification. There is no probe, no anchors and no Lean
@@ -165,11 +165,69 @@ async function scout(state: RunState, cfg: Config, home: string, item: Item): Pr
   return { hypothesis: value.hypothesis, anchors: kept };
 }
 
+/**
+ * The report spec stage is the computing half of the item: run.sh, numbers.json, one figure per claim
+ * and a note that names the quantity, the tolerance and the seed. The writing half is the proof stage,
+ * and the digest of run.sh + numbers.json is what keeps the artefacts out of the writer's hands.
+ */
+async function stageSpecReport(state: RunState, cfg: Config, home: string, item: Item): Promise<TickOutput> {
+  const dir = worktree(state, item);
+  const work = reportWork(item.id);
+  const tpl = await prompt(home, "evidence");
+  const result = await runAgent({
+    task: promptBody(tpl, { requirement: state.requirement, item: item.title, files: item.files.join(", "), work, seed: String(cfg.report.seed), hint: item.hint ?? "", failure: item.lastFailure ?? "", map: await repoMap(dir) }),
+    name: "evidence-" + item.id,
+    model: cfg.model.prover,
+    // A shell is the point of this stage: the pipeline reruns run.sh afterwards, so the numbers have to
+    // come out of a script that actually ran, not out of prose that looks like one.
+    tools: ["read", "grep", "find", "ls", "write", "edit", "bash"],
+    writableRoots: [dir],
+    shell: "unconfined",
+    cwd: dir,
+    timeoutMs: cfg.agentTimeoutMs,
+  });
+  if (result.status !== "completed") {
+    const down = agentDown(state, item, "spec", String(result.error ?? result.status));
+    if (!down.charge) return { status: "progress", report: reportLine(state, item, down.error), questions: [], nextTick: true };
+    move(state, item, "fail", "evidence agent failed: " + (result.error ?? result.status));
+    return { status: "progress", report: reportLine(state, item, "evidence agent failed"), questions: openQuestions(state), nextTick: item.status !== "escalated" };
+  }
+  item.transportRetries = 0;
+  const written = await changed(state, item);
+  item.files = [...new Set([...item.files, ...written])].sort();
+  item.lastReply = String((result as { text?: string }).text ?? "").slice(0, 2000);
+  if (written.length === 0) {
+    move(state, item, "fail", "the evidence agent wrote nothing");
+    return { status: "progress", report: reportLine(state, item, "evidence agent wrote nothing"), questions: openQuestions(state), nextTick: item.status !== "escalated" };
+  }
+  const gates = await stageGates(cfg.profile, "spec", gateVars(state, item, cfg), cfg, state, item);
+  record(item, gates);
+  const red = hardRed(gates);
+  if (red) {
+    move(state, item, "fail", red.name + ": " + red.detail);
+    return { status: "progress", report: reportLine(state, item, "evidence gate red: " + red.name), questions: openQuestions(state), nextTick: item.status !== "escalated" };
+  }
+  const c = await commit(state, item, "evidence(" + item.id + "): " + item.title);
+  // A commit that did not happen leaves the writing stage without an evidence commit to restore from.
+  if (!c.ok) {
+    record(item, [{ name: "evidence_committed", risk: "hard", verdict: "red", detail: c.detail || "git commit did nothing" }]);
+    move(state, item, "fail", "evidence commit failed: " + (c.detail || "nothing to commit"));
+    return { status: "progress", report: reportLine(state, item, "evidence commit failed"), questions: openQuestions(state), nextTick: item.status !== "escalated" };
+  }
+  item.digests.spec = digest(await reportArtifacts(dir, work));
+  item.digests.specCommit = c.sha;
+  item.digests.specFiles = JSON.stringify([work + "/run.sh", work + "/numbers.json"]);
+  move(state, item, "advance");
+  return { status: "progress", report: reportLine(state, item, "evidence green"), questions: [], nextTick: true };
+}
+
 /** spec stage. */
 export async function stageSpec(state: RunState, cfg: Config, home: string, item: Item): Promise<TickOutput> {
   // The scout hunts for compilable Lean anchors; a TypeScript item has none, so it would spend minutes
   // of shell exploration to produce nothing.
   if (cfg.profile === "ts-code") return stageSpecTs(state, cfg, home, item);
+  // A report item has no Lean artifacts at all: its spec stage computes the numbers the report rests on.
+  if (cfg.profile === "report") return stageSpecReport(state, cfg, home, item);
   // A numeric scout runs first and leaves anchors the spec must carry; it never writes to the repo.
   let anchorsRequired: string[] = [];
   if (cfg.hypothesis.enabled && !item.digests.hypothesis) {
@@ -302,6 +360,27 @@ export async function stageSpecReview(state: RunState, cfg: Config, home: string
     record(item, [{ name: "spec_review", risk: "soft", verdict: "green", detail: "skipped: tests are the spec" }]);
     move(state, item, "advance");
     return { status: "progress", report: reportLine(state, item, "spec review skipped for ts-code"), questions: [], nextTick: true };
+  }
+  // A report has no statement to call too weak: what can be decided is that the evidence recorded a
+  // number and that the text cites only numbers the evidence recorded. That is a check, not an opinion,
+  // so it replaces the verdict here instead of joining it.
+  if (cfg.profile === "report") {
+    const dir = worktree(state, item);
+    const numbers = reportNumbers(await readText(dir + "/" + reportWork(item.id) + "/numbers.json").catch(() => ""));
+    const tex = await readText(dir + "/report/report.tex").catch(() => "");
+    const unknown = numbers === null ? citedKeys(tex) : citedKeys(tex).filter((key) => !Object.prototype.hasOwnProperty.call(numbers, key));
+    const gates: GateResult[] = [
+      { name: "evidence_numbers", risk: "hard", verdict: numbers !== null && Object.keys(numbers).length > 0 ? "green" : "red", detail: numbers === null ? "the evidence produced no flat numbers.json" : Object.keys(numbers).length + " number(s)" },
+      { name: "report_cites", risk: "hard", verdict: unknown.length === 0 ? "green" : "red", detail: unknown.length > 0 ? "not in numbers.json: " + unknown.slice(0, 3).join(", ") : tex === "" ? "no report/report.tex yet: the writing stage is gated on the same keys" : citedKeys(tex).length + " cited key(s)" },
+    ];
+    record(item, gates);
+    const red = hardRed(gates);
+    if (red) {
+      move(state, item, "fail", red.name + ": " + red.detail);
+      return { status: "progress", report: reportLine(state, item, "report review red: " + red.name), questions: openQuestions(state), nextTick: item.status !== "escalated" };
+    }
+    move(state, item, "advance");
+    return { status: "progress", report: reportLine(state, item, "report evidence accepted"), questions: [], nextTick: true };
   }
   const specSource = (await Promise.all(item.files.map((f) => readText(worktree(state, item) + "/" + f).catch(() => "")))).join("\n");
   const choice = await specVerdict(state, cfg, item, specSource);

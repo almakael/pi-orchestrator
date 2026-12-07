@@ -36,6 +36,7 @@
   "files": [
     "dist/",
     "prompts/",
+    "scripts/report-gate.mjs",
     "AGENTS.md"
   ],
   "scripts": {

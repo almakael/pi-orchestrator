@@ -15,6 +15,12 @@ export interface GateVars {
   localTest: string;
   /** A report the item ships: it has to compile wherever the proof lives. */
   paperFiles: string[];
+  /** Absolute path of this package's report gate; the target project does not vendor a copy. */
+  reportGate?: string;
+  /** The item whose work/<id>/ directory the report gates read and rerun. */
+  itemId?: string;
+  /** The seed the evidence gate injects: numbers that ignore it are red. */
+  reportSeed?: number;
 }
 
 export interface ShellGate {
@@ -158,6 +164,34 @@ const tsVerify: ShellGate = {
   command: () => "npm run --if-present -s verify",
 };
 
+/** One report gate command: the script lives in this package, the item is the worktree's own. */
+const reportGate = (v: GateVars, sub: string, args: string[]): string =>
+  "node " + quote([v.reportGate ?? "scripts/report-gate.mjs"]) + " " + [sub, ...args].join(" ").trim();
+
+/** The evidence exists and says what it measures: run.sh, numbers.json, a note with the seed. */
+const reportSpec: ShellGate = {
+  name: "report_spec",
+  risk: "hard",
+  timeoutMs: 60_000,
+  command: (v) => reportGate(v, "spec", [v.itemId ?? ""]),
+};
+
+/** The section compiles, its figures exist and every \num{key} is a recorded number. */
+const reportProof: ShellGate = {
+  name: "report_proof",
+  risk: "hard",
+  timeoutMs: 900_000,
+  command: (v) => reportGate(v, "proof", [v.itemId ?? ""]),
+};
+
+/** The numbers reproduce from the script and move with the seed: the one check prose cannot fake. */
+const reportEvidence: ShellGate = {
+  name: "report_evidence",
+  risk: "hard",
+  timeoutMs: 900_000,
+  command: (v) => reportGate(v, "evidence", [String(v.reportSeed ?? 1), v.itemId ?? ""]),
+};
+
 const GATES: Record<Profile, Partial<Record<"spec" | "proof" | "antiTamper" | "postMerge", ShellGate[]>>> = {
   // Anchors are written by the spec stage, so they are typechecked there: a broken anchors file
   // that only fails after the merge has already polluted main.
@@ -167,6 +201,15 @@ const GATES: Record<Profile, Partial<Record<"spec" | "proof" | "antiTamper" | "p
   "lean-research": { spec: [specBuild, probeNotTrivial, specTypecheck, anchorsRun], proof: [proofTypecheck], antiTamper: [fullBuild, paperBuild], postMerge: [fullBuild, anchorsRun] },
   equivalence: { proof: [proofTypecheck], antiTamper: [fullBuild], postMerge: [fullBuild] },
   "ts-code": { proof: [tsTypecheck, tsNoTodo, tsConformance], antiTamper: [tsTest], postMerge: [tsTypecheck, tsTest, tsVerify, tsConformance] },
+  // A report item is computed and written by two different runs, and the stages follow that split:
+  // - spec runs the computing half, so the cheapest structural gate sits here: an item with no
+  //   run.sh, no numbers.json or no note naming the seed has nothing for any later stage to check.
+  // - proof runs the writing half, so the section gate sits here: it must build, its figures must
+  //   exist and every \num{key} must name a number the evidence recorded.
+  // - antiTamper reruns the script (twice, with different seeds) because this is the stage where the
+  //   tree is already committed and the only thing left to distrust is the recorded copy itself.
+  // - postMerge repeats the section gate, because a merge is where a figure path or a key breaks.
+  report: { spec: [reportSpec], proof: [reportProof], antiTamper: [reportEvidence], postMerge: [reportProof] },
 };
 
 /**
@@ -179,6 +222,7 @@ export const NO_SHELL_GATES: Record<Profile, Partial<Record<"spec" | "proof" | "
   "lean-research": {},
   equivalence: { spec: "the spec stage is the prover's own statement check, no shell command is defined for it" },
   "ts-code": { spec: "a ts-code spec is checked by pure gates: declared files, budget, at least three test cases" },
+  report: {},
 };
 
 export function shellGates(profile: Profile, stage: "spec" | "proof" | "antiTamper" | "postMerge"): ShellGate[] {

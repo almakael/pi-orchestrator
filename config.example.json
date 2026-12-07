@@ -23,5 +23,8 @@
   ],
   "agentExtensions": [
     "donsetch"
-  ]
+  ],
+  "report": {
+    "seed": 1
+  }
 }

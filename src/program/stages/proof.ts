@@ -1,13 +1,14 @@
 // One stage of one item. Every function here is pure dispatch: state in, state out, no scheduler.
 import type { Config } from "../../shared/config.js";
 import type { GateResult, Item, RunState, TickOutput } from "../../shared/types.js";
-import { repoMap, runAgent, agentDown, allDone, answerQuestion, assumed, logAgent, absorbQuestions, branchOf, checkAxioms, checkProbes, changeVerdict, changed, commit, digest, event, extractTheorems, findAxioms, findSorry, foreignFiles, gateVars, hardRed, layout, loadConfig, loadState, modified, move, openQuestions, overlaps, paperRefs, parseStatus, prompt, promptBody, q, readText, readyBatch, record, repairClaims, reportLine, retryItem, rewritten, runGate, saveState, scanProof, selftest, sh, slug, specVerdict, stageGates, START, SLACK_MS, stepItem, tail, theoremNames, wireSpec, worktree, writeText } from "../runtime.js";
+import { repoMap, reportArtifacts, reportWork, runAgent, agentDown, allDone, answerQuestion, assumed, logAgent, absorbQuestions, branchOf, checkAxioms, checkProbes, changeVerdict, changed, commit, digest, event, extractTheorems, findAxioms, findSorry, foreignFiles, gateVars, hardRed, layout, loadConfig, loadState, modified, move, openQuestions, overlaps, paperRefs, parseStatus, prompt, promptBody, q, readText, readyBatch, record, repairClaims, reportLine, retryItem, rewritten, runGate, saveState, scanProof, selftest, sh, slug, specVerdict, stageGates, START, SLACK_MS, stepItem, tail, theoremNames, wireSpec, worktree, writeText } from "../runtime.js";
 
-/** Bash is only offered where a build genuinely needs iterating, and never to a ts-code prover by default. */
+/** Bash is only offered where a build genuinely needs iterating, and never to a prover whose stage
+ *  produces no code: ts-code tests itself, and a report writer that can compute stops citing numbers. */
 export function proofShell(cfg: Config): "deny" | "unconfined" {
   if (cfg.agentShell === "deny") return "deny";
   if (cfg.agentShell === "unconfined") return "unconfined";
-  return cfg.profile === "ts-code" ? "deny" : "unconfined";
+  return cfg.profile === "ts-code" || cfg.profile === "report" ? "deny" : "unconfined";
 }
 
 function proofTools(cfg: Config): string[] {
@@ -15,8 +16,66 @@ function proofTools(cfg: Config): string[] {
   return proofShell(cfg) === "deny" ? read : [...read, "bash"];
 }
 
+/**
+ * The writing half of a report item: the section is assembled from numbers.json alone. The evidence is
+ * put back from its commit before the gates read it, and a digest taken before that restore is what
+ * reports a writer that edited the numbers instead of citing them.
+ */
+async function stageProofReport(state: RunState, cfg: Config, home: string, item: Item): Promise<TickOutput> {
+  const dir = worktree(state, item);
+  const work = reportWork(item.id);
+  const tpl = await prompt(home, "report");
+  const numbers = await readText(dir + "/" + work + "/numbers.json").catch(() => "");
+  const result = await runAgent({
+    task: promptBody(tpl, { requirement: state.requirement, item: item.title, numbers: numbers.slice(0, 8000), failure: item.lastFailure ?? "", hint: item.hint ?? "", map: await repoMap(dir) }),
+    name: "report-" + item.id,
+    model: cfg.model.prover,
+    tools: ["read", "grep", "find", "ls", "write", "edit"],
+    writableRoots: [dir],
+    // No shell: a writing run that can execute can compute, and then the numbers stop being its input.
+    shell: "deny",
+    cwd: dir,
+    timeoutMs: cfg.agentTimeoutMs,
+  });
+  if (result.status !== "completed") {
+    const down = agentDown(state, item, "proof", String(result.error ?? result.status));
+    if (!down.charge) return { status: "progress", report: reportLine(state, item, down.error), questions: [], nextTick: true };
+    move(state, item, "fail", "report agent failed: " + (result.error ?? result.status));
+    return { status: "progress", report: reportLine(state, item, "report agent failed"), questions: openQuestions(state), nextTick: item.status !== "escalated" };
+  }
+  item.transportRetries = 0;
+  const written = await changed(state, item);
+  item.files = [...new Set([...item.files, ...written])].sort();
+  item.lastReply = String((result as { text?: string }).text ?? "").slice(0, 2000);
+  if (written.length === 0) {
+    move(state, item, "fail", "the report agent wrote nothing");
+    return { status: "progress", report: reportLine(state, item, "report agent wrote nothing"), questions: openQuestions(state), nextTick: item.status !== "escalated" };
+  }
+  const edited = digest(await reportArtifacts(dir, work)) !== item.digests.spec;
+  const artifacts = JSON.parse(item.digests.specFiles ?? "[]") as string[];
+  const restored = artifacts.length === 0
+    ? { exitCode: 1, output: "no evidence was recorded by the spec stage" }
+    : await sh("git -C " + q(dir) + " checkout " + q(item.digests.specCommit ?? "HEAD") + " -- " + artifacts.map(q).join(" "), 60_000);
+  const gates: GateResult[] = [
+    { name: "evidence_restored", risk: "hard", verdict: restored.exitCode === 0 ? "green" : "red", detail: tail(restored.output) },
+    { name: "evidence_unchanged", risk: "hard", verdict: edited ? "red" : "green", detail: edited ? "the writing run edited run.sh or numbers.json" : "run.sh and numbers.json digest" },
+    ...(await stageGates(cfg.profile, "proof", gateVars(state, item, cfg), cfg, state, item)),
+  ];
+  record(item, gates);
+  const red = hardRed(gates);
+  if (red) {
+    move(state, item, "fail", red.name + ": " + red.detail);
+    return { status: "progress", report: reportLine(state, item, "report gate red: " + red.name), questions: openQuestions(state), nextTick: item.status !== "escalated" };
+  }
+  await commit(state, item, "report(" + item.id + "): " + item.title);
+  move(state, item, "advance");
+  return { status: "progress", report: reportLine(state, item, "report green"), questions: [], nextTick: true };
+}
+
 /** proof stage. */
 export async function stageProof(state: RunState, cfg: Config, home: string, item: Item): Promise<TickOutput> {
+  // A report item has no prover: its proof stage writes the section the numbers carry.
+  if (cfg.profile === "report") return stageProofReport(state, cfg, home, item);
   const tpl = await prompt(home, cfg.profile === "ts-code" ? "prover-ts" : "prover");
   const dir = worktree(state, item);
   const specSource = (await Promise.all(item.files.map((f) => readText(dir + "/" + f).catch(() => "")))).join("\n");
