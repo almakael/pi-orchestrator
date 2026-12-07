@@ -43,8 +43,19 @@ async function stageSpecTs(state: RunState, cfg: Config, home: string, item: Ite
     await sh("git -C " + q(dir) + " checkout -- " + strays.map(q).join(" ") + " 2>/dev/null; git -C " + q(dir) + " clean -fdq -- " + strays.map(q).join(" "), 60_000);
   }
   item.files = [...new Set([...named, ...item.files.filter((f) => named.includes(f))])].sort();
-  const source = (await Promise.all(named.map((f) => readText(dir + "/" + f).catch(() => "")))).join("\n");
-  const cases = (source.match(/\b(test|it)\s*\(/g) ?? []).length;
+  // A declared file that already sat on the base ref is not a new specification: only the cases it
+  // did not have there count, so re-declaring an existing test file cannot pass a spec that adds nothing.
+  const declared = await Promise.all(
+    named.map(async (f) => {
+      const text = await readText(dir + "/" + f).catch(() => "");
+      const base = await sh("git -C " + q(dir) + " show " + q(state.baseRef + ":" + f), 60_000);
+      const cases = countCases(text);
+      return { text, cases, added: Math.max(0, cases - countCases(base.output)) };
+    }),
+  );
+  const source = declared.map((d) => d.text).join("\n");
+  const cases = declared.reduce((n, d) => n + d.cases, 0);
+  const added = declared.reduce((n, d) => n + d.added, 0);
   // The spec's own words are the only signal: asking the agent "is this contradictory?" made it answer
   // yes to eight ordinary tasks out of ten. A spec that silently picks one branch of a self-contradiction
   // merges a guess into main, and no test can see that, so the admission in its comment is what we read.
@@ -58,7 +69,7 @@ async function stageSpecTs(state: RunState, cfg: Config, home: string, item: Ite
   const gates: GateResult[] = [
     { name: "files_declared", risk: "hard", verdict: named.length === value.specFiles.length ? "green" : "red", detail: named.join(", ") },
     { name: "files_budget", risk: "hard", verdict: item.files.length <= cfg.fileBudget.spec ? "green" : "red", detail: item.files.length + " file(s), budget " + cfg.fileBudget.spec },
-    { name: "tests_present", risk: "hard", verdict: cases >= 3 ? "green" : "red", detail: cases + " test case(s), need 3" },
+    { name: "tests_present", risk: "hard", verdict: added >= 3 ? "green" : "red", detail: added + " new test case(s), need 3" + (added === 0 && cases > 0 ? ": the declared file(s) already hold " + cases + " case(s) on " + state.baseRef : "") },
     { name: "spec_fails_before_proof", risk: "hard", verdict: before.exitCode === 0 ? "red" : "green", detail: before.exitCode === 0 ? "tests pass without the code" : "tests are red as they should be" },
     { name: "files_owned", risk: "soft", verdict: strays.length === 0 ? "green" : "red", detail: strays.join(", ") },
     // One compiled spec file is enough: a second test under a directory the build ignores is extra
@@ -91,8 +102,11 @@ async function stageSpecTs(state: RunState, cfg: Config, home: string, item: Ite
   item.digests.specCommit = c.sha;
   item.digests.specFiles = JSON.stringify(named);
   move(state, item, "advance");
-  return { status: "progress", report: reportLine(state, item, "spec green, " + cases + " test case(s)"), questions: [], nextTick: true };
+  return { status: "progress", report: reportLine(state, item, "spec green, " + added + " new test case(s)"), questions: [], nextTick: true };
 }
+
+/** The test cases a spec file declares: one per test()/it() call. */
+const countCases = (text: string): number => (text.match(/\b(test|it)\s*\(/g) ?? []).length;
 
 /**
  * Which declared files the project's own build actually sees. A tsconfig `include` is a list of

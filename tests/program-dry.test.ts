@@ -50,6 +50,8 @@ interface World {
   specOutsideBuild: boolean;
   /** The spec agent reports a contradiction in a question instead of writing it into the file. */
   specAsksContradiction: boolean;
+  /** Content of the declared test file on the base ref: what \`git show main:<file>\` answers. */
+  specBase: string;
   /** Samples the proof stage may draw in one tick. */
   proofAttempts: number;
   /** Axioms the stub audit reports. */
@@ -154,6 +156,7 @@ function world(over: Partial<World> = {}): World {
     planContradiction: null,
     specOutsideBuild: false,
     specAsksContradiction: false,
+    specBase: "",
     proofAttempts: 1,
     auditAxioms: "propext, Classical.choice, Quot.sound",
     reports: [],
@@ -180,6 +183,8 @@ function shell(w: World, command: string): { exitCode: number; output: string } 
       if (!w.proverDone && !w.tsTestsPassEarly) return { exitCode: 1, output: "Error: sum is not a function" };
       return { exitCode: 0, output: "\u2139 tests 4\n\u2139 pass 4\n\u2139 fail 0" };
     }
+    // The gate reads the base ref to count only added cases; a new file has no base to read.
+    if (is(" show ")) return { exitCode: w.specBase === "" ? 128 : 0, output: w.specBase };
     return { exitCode: 0, output: "" };
   }
   if (is("test -d") && is("&& echo present")) return { exitCode: 0, output: "present" };
@@ -453,6 +458,18 @@ describe("ts-code pipeline", () => {
     const w = world({ profile: "ts-code", tsTestsPassEarly: true });
     await settle(code, w);
     expect(w.state.items[0]!.gates.spec_fails_before_proof!.verdict).toBe("red");
+    expect(w.state.items[0]!.status).not.toBe("done");
+  });
+
+  it("refuses a spec that re-declares a test file without adding cases", async () => {
+    const code = await bundle();
+    // The file already held four cases on main; the spec declares it and writes the same four.
+    const held = [1, 2, 3, 4].map((n) => "test(\"case " + n + "\", () => {});\n").join("");
+    const w = world({ profile: "ts-code", specBase: 'import { test } from "node:test";\n' + held });
+    await settle(code, w);
+    const gate = w.state.items[0]!.gates.tests_present!;
+    expect(gate.verdict).toBe("red");
+    expect(gate.detail).toContain("0 new test case(s)");
     expect(w.state.items[0]!.status).not.toBe("done");
   });
 

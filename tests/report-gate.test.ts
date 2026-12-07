@@ -26,8 +26,10 @@ interface Fixture {
   tolerance?: Record<string, number>;
   note?: string;
   tex?: string;
-  /** A figure under report/figs/ and a producer that mentions it. */
+  /** A figure under report/figs/ and a producer that regenerates it. */
   figure?: boolean;
+  /** What the producer writes: this many bytes, or nothing at all, or it dies. */
+  producer?: number | "silent" | "fail";
   /** The producer script exists but never names the figure. */
   namelessProducer?: boolean;
   /** The script ignores $SEED, so both seeds produce the same numbers. */
@@ -46,6 +48,19 @@ const FIXED = [
   'writeFileSync("numbers.json", JSON.stringify({ energy: 1.5, count: 42 }));',
   "",
 ].join("\n");
+
+/** A producer that honours FIG_OUT and writes the figure it names: provenance is a regeneration. */
+const PRODUCER = (bytes: number): string =>
+  [
+    'import { writeFileSync } from "node:fs";',
+    "// writes sum.pdf: the energy curve the section includes",
+    'writeFileSync(process.env.FIG_OUT ?? "", "%PDF-1.4\\n" + "x".repeat(' + bytes + "));",
+    "",
+  ].join("\n");
+/** It names the figure and writes nothing: the old name match called this a producer. */
+const SILENT = "// sum.pdf would go here, but this producer writes nothing\nprocess.exit(0);\n";
+/** A producer that cannot run at all. */
+const FAILING = "// sum.pdf: a producer that dies before it writes\nprocess.exit(3);\n";
 
 const TEX = [
   "\\documentclass{article}",
@@ -67,7 +82,16 @@ function fixture(over: Fixture = {}): string {
   put(root, "work/t1/spec.md", over.note ?? "# Spec\n\nquantity: total energy, E in J\ntolerance: rtol 1e-6\nseed: $SEED\n");
   if (over.tolerance !== undefined) put(root, "work/t1/numbers.tolerance.json", JSON.stringify(over.tolerance));
   if (over.figure !== false) put(root, "report/figs/sum.pdf", "%PDF-1.4\n");
-  if (over.figure !== false) put(root, "work/t1/figs.py", over.namelessProducer ? "# draws the energy curve\n" : "# writes sum.pdf: the energy curve\n");
+  if (over.figure !== false) {
+    const producer = over.namelessProducer
+      ? "// draws the energy curve\n"
+      : over.producer === "silent"
+        ? SILENT
+        : over.producer === "fail"
+          ? FAILING
+          : PRODUCER(over.producer ?? 2048);
+    put(root, "work/t1/figs.mjs", producer);
+  }
   // Analytics first: the gate refuses an item that neither proves nor names its claims.
   if (over.noLean !== null) put(root, "work/t1/no-lean.json", JSON.stringify(over.noLean ?? { claims: [] }) + "\n");
   put(root, "report/report.tex", over.tex ?? TEX);
@@ -150,6 +174,32 @@ describe("report gate: evidence", () => {
     const verdict = gate(fixture({ namelessProducer: true }), "evidence", "1", "t1");
     expect(verdict.ok).toBe(false);
     expect(verdict.detail).toContain("report/figs/sum.pdf has no producer");
+  });
+
+  it("fails a producer that writes nothing", () => {
+    const verdict = gate(fixture({ producer: "silent" }), "evidence", "1", "t1");
+    expect(verdict.ok).toBe(false);
+    expect(verdict.detail).toContain("report/figs/sum.pdf");
+    expect(verdict.detail).toContain("produced 0 bytes");
+  });
+
+  it("fails a producer whose file is too small to be a figure", () => {
+    const verdict = gate(fixture({ producer: 100 }), "evidence", "1", "t1");
+    expect(verdict.ok).toBe(false);
+    expect(verdict.detail).toContain("report/figs/sum.pdf");
+    expect(verdict.detail).toContain("need more than 1024");
+  });
+
+  it("names the producer that died, and its exit code", () => {
+    const verdict = gate(fixture({ producer: "fail" }), "evidence", "1", "t1");
+    expect(verdict.ok).toBe(false);
+    expect(verdict.detail).toContain("figs.mjs exited 3");
+  });
+
+  it("regenerates the figure from a copy of the item", () => {
+    const verdict = gate(fixture({ producer: 2048 }), "evidence", "1", "t1");
+    expect(verdict.ok).toBe(true);
+    expect(verdict.detail).toContain("1 figure(s) regenerated");
   });
 
   it("does not take the recorded copy as proof of a rerun", () => {

@@ -2,9 +2,9 @@
 // Protocol: the last line of stdout is {"ok":bool,"detail":string} and the exit code stays 0, so the
 // pipeline reads the verdict instead of guessing from a shell status.
 import { spawnSync } from "node:child_process";
-import { cpSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
+import { cpSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, dirname, join, resolve } from "node:path";
+import { basename, dirname, join, relative, resolve } from "node:path";
 
 const DEFAULT_RTOL = 1e-6;
 const cwd = process.cwd();
@@ -78,30 +78,67 @@ function differences(produced, recorded, rtol) {
   return out;
 }
 
-function sources(dir) {
+/** The item's own scripts, relative to it: the producer runs from a copy, so a path that only works at home is red. */
+function sources(dir, root = dir) {
   const out = [];
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
     const path = join(dir, entry.name);
-    if (entry.isDirectory()) out.push(...sources(path));
-    else if (/\.(py|mjs|js)$/.test(entry.name)) out.push(path);
+    if (entry.isDirectory()) out.push(...sources(path, root));
+    else if (/\.(py|mjs|js)$/.test(entry.name)) out.push(relative(root, path));
   }
   return out;
 }
 
-/** Every figure needs a script that mentions it: one nobody can regenerate is not an artifact. */
-function provenance(dir, name) {
+/**
+ * What runs a producer: node for .mjs, and for .py the interpreter the item declares — $PY, or the
+ * `python:` line of its spec.md — else `python`. A venv the project never names is not guessable.
+ */
+function interpreter(file, dir) {
+  if (!file.endsWith(".py")) return process.execPath;
+  if (process.env.PY) return process.env.PY;
+  const note = join(dir, "spec.md");
+  // The line may be a bolded list bullet ("- **python**: …"), so only the word python is fixed.
+  const declared = existsSync(note) ? /^[^\w\n]*python\W*:\s*["']?([^"'\s]+)["']?/im.exec(readFileSync(note, "utf8")) : null;
+  return declared ? declared[1] : "python";
+}
+
+/** A figure nobody can regenerate is not an artifact: the producer runs again and must write the file. */
+function provenance(dir, name, seed) {
   const figures = join(cwd, "report", "figs");
   if (!existsSync(figures)) return "no report/figs/";
   const pdfs = readdirSync(figures).filter((f) => f.toLowerCase().endsWith(".pdf"));
-  const texts = sources(dir).map((file) => readFileSync(file, "utf8"));
-  for (const pdf of pdfs) {
-    const stem = pdf.replace(/\.pdf$/i, "");
-    need(
-      texts.some((text) => text.includes(stem)),
-      "report/figs/" + pdf + " has no producer: no .py or .mjs under work/" + name + " mentions " + stem,
-    );
+  const files = sources(dir);
+  const texts = files.map((file) => readFileSync(join(dir, file), "utf8"));
+  const scratch = mkdtempSync(join(tmpdir(), "pipe-figs-"));
+  try {
+    for (const pdf of pdfs) {
+      const stem = pdf.replace(/\.pdf$/i, "");
+      const at = texts.findIndex((text) => text.includes(stem));
+      need(at >= 0, "report/figs/" + pdf + " has no producer: no .py or .mjs under work/" + name + " mentions " + stem);
+      // The figure is produced from the item alone, in a copy: a script that only works from the
+      // project root, or that leaves an old figure in place, cannot pass here.
+      const into = join(scratch, stem);
+      cpSync(dir, into, { recursive: true });
+      const out = join(scratch, stem + ".pdf");
+      const run = spawnSync(interpreter(files[at], dir), [files[at]], {
+        cwd: into,
+        env: { ...process.env, FIG_OUT: out, SEED: String(seed) },
+        encoding: "utf8",
+        timeout: 900_000,
+      });
+      const output = (run.stdout ?? "") + (run.stderr ?? "");
+      need(
+        run.error === undefined && run.status === 0,
+        "report/figs/" + pdf + ": " + files[at] + (run.error ? " could not start: " + run.error.message : " exited " + run.status + ": " + tail(output)),
+      );
+      // Byte equality is not the contract — a PDF carries its own timestamps — but a real plot is > 1 KiB.
+      const size = existsSync(out) ? statSync(out).size : 0;
+      need(size > 1024, "report/figs/" + pdf + ": " + files[at] + " produced " + size + " bytes at FIG_OUT, need more than 1024");
+    }
+    return pdfs.length + " figure(s) regenerated";
+  } finally {
+    rmSync(scratch, { recursive: true, force: true });
   }
-  return pdfs.length + " figure(s) with a producer";
 }
 
 /** The script is the evidence, so it runs in a copy with the seed the pipeline chose. */
@@ -136,7 +173,7 @@ function evidence(seed, item) {
   const label = "work/" + basename(dir);
   const recorded = numbers(join(dir, "numbers.json"), label + "/numbers.json");
   const rtol = tolerances(join(dir, "numbers.tolerance.json"));
-  const figures = provenance(dir, basename(dir));
+  const figures = provenance(dir, basename(dir), seed);
   const scratch = mkdtempSync(join(tmpdir(), "pipe-report-"));
   try {
     const first = rerun(dir, join(scratch, "a"), seed);
