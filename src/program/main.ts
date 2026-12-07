@@ -180,6 +180,9 @@ export async function main(): Promise<TickOutput> {
   const state = await loadState(input.runDir);
   const cfg = await loadConfig(state.repo);
   setLimits(cfg.attempts);
+  // The run profile is authoritative: a run created with --profile must not fall back to the
+  // project default just because the project ships no .pi/pipe/config.json.
+  cfg.profile = state.profile;
   if (input.action === "answer" && input.answer) answerQuestion(state, input.answer.id, input.answer.value);
   if (input.action === "retry") {
     const id = input.retry?.item ?? state.items.find((i) => i.failedAt)?.id ?? "";
