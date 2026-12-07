@@ -13,6 +13,8 @@
     "build": "lake build -j2",
     "checkFile": "lake env lean",
     "lint": "lean-fmt",
+    "lean": "lean",
+    "lake": "lake",
     "localBuild": "npm run typecheck",
     "localTest": "npm test"
   },

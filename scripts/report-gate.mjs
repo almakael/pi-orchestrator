@@ -2,32 +2,19 @@
 // Protocol: the last line of stdout is {"ok":bool,"detail":string} and the exit code stays 0, so the
 // pipeline reads the verdict instead of guessing from a shell status.
 import { spawnSync } from "node:child_process";
-import { cpSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from "node:fs";
+import { cpSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, relative, resolve } from "node:path";
+import { Missing, REVIEW, figureList, itemDir, need, renderFigures, review as reviewFile } from "./report-common.mjs";
 
 const DEFAULT_RTOL = 1e-6;
 const cwd = process.cwd();
 
 // A miss is data, not a crash: it names the first piece that is wrong and stops there.
-class Missing extends Error {}
-const need = (ok, detail) => { if (!ok) throw new Missing(detail); };
+// Missing, need and the item directory live in report-common.mjs: the review helper needs them too.
 const tail = (text, size = 300) => text.trim().slice(-size);
+const shellQuote = (text) => "'" + text.replace(/'/g, "'\\''") + "'";
 const verdict = (ok, detail) => process.stdout.write(JSON.stringify({ ok, detail: String(detail).slice(0, 500) }) + "\n");
-
-/** work/<item>/, or the only directory under work/ when the caller did not name the item. */
-function itemDir(item) {
-  const work = join(cwd, "work");
-  need(existsSync(work), "work/ is missing: a report item keeps its evidence in work/<item>/");
-  if (item !== "") {
-    const dir = join(work, item);
-    need(existsSync(dir), "work/" + item + "/ is missing: a report item keeps its evidence in work/<item>/");
-    return dir;
-  }
-  const dirs = readdirSync(work, { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => e.name);
-  need(dirs.length === 1, "work/ holds " + dirs.length + " item director(y/ies), so the gate needs an item id");
-  return join(work, dirs[0]);
-}
 
 /** A flat {"key": number} file, or the first reason it is not one. */
 function numbers(file, label) {
@@ -153,7 +140,7 @@ function rerun(dir, into, seed) {
 }
 
 function spec(item) {
-  const dir = itemDir(item);
+  const dir = itemDir(cwd, item);
   const label = "work/" + basename(dir);
   need(existsSync(join(dir, "run.sh")), label + "/run.sh is missing: the evidence has no entry point");
   const recorded = numbers(join(dir, "numbers.json"), label + "/numbers.json");
@@ -169,7 +156,7 @@ function spec(item) {
 }
 
 function evidence(seed, item) {
-  const dir = itemDir(item);
+  const dir = itemDir(cwd, item);
   const label = "work/" + basename(dir);
   const recorded = numbers(join(dir, "numbers.json"), label + "/numbers.json");
   const rtol = tolerances(join(dir, "numbers.tolerance.json"));
@@ -230,9 +217,82 @@ function noLean(dir) {
   return parsed.claims.length;
 }
 
+// A claim is a Lean lemma, not a number copied from a script. lean.json names the file the
+// declarations live in; absent or with an empty list, no-lean.json stays the only requirement.
+function leanClaim(dir) {
+  const path = join(dir, "lean.json");
+  if (!existsSync(path)) return null;
+  let raw;
+  try {
+    raw = JSON.parse(readFileSync(path, "utf8"));
+  } catch (error) {
+    throw new Missing("lean.json is not JSON: " + String(error).slice(0, 120));
+  }
+  need(raw !== null && typeof raw === "object" && !Array.isArray(raw), "lean.json must be an object {file, declarations}");
+  const declarations = raw.declarations ?? [];
+  need(Array.isArray(declarations), "lean.json needs a declarations array: [] means there is nothing to build");
+  const names = declarations.map((decl) => (typeof decl === "string" ? decl.trim() : ""));
+  const bad = names.find((name) => !/^[\w.']+$/.test(name));
+  need(bad === undefined, "lean.json declaration " + JSON.stringify(bad) + " is not a Lean name: write it fully qualified, e.g. Dos.dosCrho");
+  if (names.length === 0) return null;
+  need(typeof raw.file === "string" && raw.file.trim() !== "", "lean.json lists " + names.length + " declaration(s) but names no file to build");
+  const file = resolve(dir, raw.file.trim());
+  need(existsSync(file), "lean.json names " + raw.file + ", which work/" + basename(dir) + " does not contain");
+  return { file, declarations: names };
+}
+
+/** The Lean project that owns the file: the nearest lakefile above it, but never outside the item. */
+function lakeProject(file, root) {
+  for (let at = dirname(file); at.startsWith(root); at = dirname(at)) {
+    if (existsSync(join(at, "lakefile.toml")) || existsSync(join(at, "lakefile.lean"))) return at;
+    if (at === root) return null;
+  }
+  return null;
+}
+
+/**
+ * One toolchain command. A toolchain that is not on this machine is a named verdict, not a skip:
+ * the claim is neither proved nor excused, so the gate cannot call it green.
+ */
+function toolchain(command, cwd) {
+  const run = spawnSync("sh", ["-c", command], { cwd, encoding: "utf8", timeout: 900_000 });
+  const output = (run.stdout ?? "") + (run.stderr ?? "");
+  need(run.error === undefined && run.status !== 127, command + " is not installed on this machine: put the Lean toolchain on PATH, or point $LEAN and $LAKE at it");
+  return { status: run.status, output };
+}
+
+/**
+ * The claim is proved when the declarations are built and each one is in the environment the build
+ * produced. A successful build alone would accept a typo in lean.json, so `#check` reads the
+ * environment: the item's own file with the checks appended, compiled in the project it belongs to.
+ * $LEAN and $LAKE are the toolchain, so a machine that keeps Lean elsewhere still gates honestly.
+ */
+function leanProof(dir) {
+  const claim = leanClaim(dir);
+  if (claim === null) return "no lean.json declarations: no-lean.json is the only requirement";
+  const label = relative(dir, claim.file).replace(/\\/g, "/");
+  const lean = (process.env.LEAN ?? "").trim() || "lean";
+  const lake = (process.env.LAKE ?? "").trim() || "lake";
+  const project = lakeProject(claim.file, dir);
+  const build = project === null ? lean + " " + shellQuote(claim.file) : lake + " build";
+  const built = toolchain(build, project ?? dirname(claim.file));
+  need(built.status === 0, label + ": " + build + " failed: " + tail(built.output));
+  const probe = join(dirname(claim.file), "GateClaims" + String(process.pid) + ".lean");
+  writeFileSync(probe, readFileSync(claim.file, "utf8") + "\n" + claim.declarations.map((decl) => "#check " + decl).join("\n") + "\n");
+  try {
+    const check = toolchain(project === null ? lean + " " + shellQuote(probe) : lake + " env lean " + shellQuote(probe), project ?? dirname(claim.file));
+    need(check.status === 0, label + " builds, but " + claim.declarations.join(", ") + " is not in its environment: " + tail(check.output));
+  } finally {
+    rmSync(probe, { force: true });
+  }
+  return "lean.json: " + claim.declarations.length + " declaration(s) in " + label + " built by " + build + " and found by #check";
+}
+
 function proof(item) {
-  const dir = itemDir(item);
+  const dir = itemDir(cwd, item);
   const claims = noLean(dir);
+  // The proof is the expensive part and the one the item exists for, so it runs before the prose.
+  const lean = leanProof(dir);
   const label = "work/" + basename(dir);
   const tex = join(cwd, "report", "report.tex");
   need(existsSync(tex), "report/report.tex is missing: a report item ships the section it wrote");
@@ -254,7 +314,60 @@ function proof(item) {
   const plain = plainNumbers(text);
   const build = latex(tex);
   return "report/report.tex: " + cited.length + " cited key(s), " + graphics.length + " figure(s) present, " + build +
-    "; " + plain + " plain number(s) outside \\num{} are not checked by this gate";
+    "; " + plain + " plain number(s) outside \\num{} are not checked by this gate; " + lean;
+}
+
+
+const VERDICTS = ["ok", "mismatch", "unreviewed"];
+
+/**
+ * A figure's content cannot be recomputed, so it is reviewed by a vision model and the review is
+ * recorded. Silence is not approval: no entry, or an unreviewed one, is red unless the operator
+ * passed --allow-unreviewed. A mismatch is allowed only with a why, so the deviation a model saw is
+ * in the file a human reads next to it.
+ */
+function figures(item, allowUnreviewed) {
+  const dir = itemDir(cwd, item);
+  const label = "work/" + basename(dir);
+  const list = figureList(cwd);
+  if (list.length === 0) return "no report/figs/*.pdf: no figure to review";
+  const rendered = renderFigures(cwd, dir, list);
+  const recorded = reviewFile(join(dir, REVIEW));
+  const problems = [];
+  let ok = 0;
+  let mismatch = 0;
+  let unreviewed = 0;
+  for (const { figure } of list) {
+    const entry = recorded.figures.find((candidate) => candidate !== null && typeof candidate === "object" && candidate.figure === figure);
+    if (entry === undefined) {
+      problems.push("report/" + figure + " has no entry in " + REVIEW);
+      continue;
+    }
+    if (!VERDICTS.includes(entry.verdict)) {
+      problems.push(REVIEW + ": report/" + figure + ' has verdict ' + JSON.stringify(entry.verdict) + ", expected ok, mismatch or unreviewed");
+      continue;
+    }
+    // A verdict nobody signed is not a review: read the number, not a guess.
+    if (entry.verdict !== "unreviewed" && !(typeof entry.model === "string" && entry.model.trim() !== "")) {
+      problems.push("report/" + figure + " is " + entry.verdict + " but names no model: record the one that looked at it");
+    }
+    if (entry.verdict === "ok") ok++;
+    if (entry.verdict === "mismatch") {
+      mismatch++;
+      if (!(typeof entry.why === "string" && entry.why.trim().length >= 12)) {
+        problems.push("report/" + figure + " is a mismatch without a why of at least 12 characters: say how the picture deviates from its caption");
+      }
+    }
+    if (entry.verdict === "unreviewed") {
+      unreviewed++;
+      if (!allowUnreviewed) {
+        problems.push("report/" + figure + " is unreviewed: run node scripts/figure-review.mjs " + basename(dir) + " and record a verdict, or pass --allow-unreviewed");
+      }
+    }
+  }
+  need(problems.length === 0, problems.slice(0, 3).join("; ") + (problems.length > 3 ? " (and " + (problems.length - 3) + " more)" : ""));
+  return label + ": " + ok + " of " + list.length + " figure(s) reviewed ok, " + mismatch + " mismatch with a why, " + unreviewed + " unreviewed" +
+    (unreviewed > 0 && allowUnreviewed ? " (allowed by --allow-unreviewed)" : "") + "; " + rendered.note;
 }
 
 const [sub = "", first = "", second = ""] = process.argv.slice(2);
@@ -266,7 +379,13 @@ const dispatch = () => {
     need(Number.isInteger(seed), "report-gate evidence: expected an integer seed, got " + JSON.stringify(first));
     return evidence(seed, second);
   }
-  throw new Missing("usage: report-gate.mjs spec|proof <item> | evidence <seed> <item>");
+  if (sub === "figures") {
+    // --allow-unreviewed is the operator saying out loud that a figure was looked at and left alone.
+    const rest = process.argv.slice(3);
+    const named = rest.find((arg) => !arg.startsWith("--")) ?? "";
+    return figures(named, rest.includes("--allow-unreviewed"));
+  }
+  throw new Missing("usage: report-gate.mjs spec|proof <item> | evidence <seed> <item> | figures <item> [--allow-unreviewed]");
 };
 
 try {

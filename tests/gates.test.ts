@@ -92,11 +92,12 @@ describe("report profile", () => {
     reportSeed: 7,
   };
 
-  it("puts one gate in each shell stage, and none of them decorative", () => {
+  it("declares the report gates, and none of them decorative", () => {
     expect(shellGates("report", "spec").map((g) => g.name)).toEqual(["report_spec"]);
     expect(shellGates("report", "proof").map((g) => g.name)).toEqual(["report_proof"]);
     expect(shellGates("report", "antiTamper").map((g) => g.name)).toEqual(["report_evidence"]);
-    expect(shellGates("report", "postMerge").map((g) => g.name)).toEqual(["report_proof"]);
+    // The figure review is enforced after the merge: an unreviewed figure cannot land silently.
+    expect(shellGates("report", "postMerge").map((g) => g.name)).toEqual(["report_figures", "report_proof"]);
     for (const stage of ["spec", "proof", "antiTamper", "postMerge"] as const) {
       for (const gate of shellGates("report", stage)) expect(gate.risk).toBe("hard");
     }
@@ -106,6 +107,17 @@ describe("report profile", () => {
     expect(shellGates("report", "spec")[0]!.command(vars)).toBe("node '/pkg/scripts/report-gate.mjs' spec t1");
     expect(shellGates("report", "proof")[0]!.command(vars)).toBe("node '/pkg/scripts/report-gate.mjs' proof t1");
     expect(shellGates("report", "antiTamper")[0]!.command(vars)).toBe("node '/pkg/scripts/report-gate.mjs' evidence 7 t1");
+    // No --allow-unreviewed: the merged report may not carry an unreviewed figure by default.
+    expect(shellGates("report", "postMerge")[0]!.command(vars)).toBe("node '/pkg/scripts/report-gate.mjs' figures t1");
+  });
+
+  it("hands the configured toolchain to the gate that builds lean.json", () => {
+    const named = { ...vars, lean: "/opt/lean/bin/lean", lake: "/opt/lean/bin/lake" };
+    expect(shellGates("report", "proof")[0]!.command(named)).toBe(
+      "LEAN='/opt/lean/bin/lean' LAKE='/opt/lean/bin/lake' node '/pkg/scripts/report-gate.mjs' proof t1",
+    );
+    // Nothing configured, nothing prepended: the gate script's own default is lean/lake from PATH.
+    expect(shellGates("report", "proof")[0]!.command(vars)).toBe("node '/pkg/scripts/report-gate.mjs' proof t1");
   });
 
   it("gives a report writer no shell, so the numbers stay its input", () => {

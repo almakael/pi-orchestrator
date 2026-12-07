@@ -196,6 +196,8 @@ export function gateVars(state: RunState, item: Item, cfg: Config): GateVars {
     reportGate: input.home + "/scripts/report-gate.mjs",
     itemId: item.id,
     reportSeed: cfg.report.seed,
+    lean: cfg.commands.lean,
+    lake: cfg.commands.lake,
   };
 }
 

@@ -19,6 +19,9 @@ export interface GateVars {
   reportGate?: string;
   /** The item whose work/<id>/ directory the report gates read and rerun. */
   itemId?: string;
+  /** The Lean toolchain the report gate builds lean.json with; absent means PATH, then lean/lake. */
+  lean?: string;
+  lake?: string;
   /** The seed the evidence gate injects: numbers that ignore it are red. */
   reportSeed?: number;
 }
@@ -32,7 +35,8 @@ export interface ShellGate {
   command: (v: GateVars) => string;
 }
 
-const quote = (files: string[]) => files.map((f) => "'" + f + "'").join(" ");
+const quote = (files: string[]) => files.map(shq).join(" ");
+const shq = (text: string) => "'" + text.replace(/'/g, "'\\''") + "'";
 
 /** A probe that compiles proves the statement is trivial: success here is a red gate. */
 const probeNotTrivial: ShellGate = {
@@ -176,12 +180,16 @@ const reportSpec: ShellGate = {
   command: (v) => reportGate(v, "spec", [v.itemId ?? ""]),
 };
 
-/** The section compiles, its figures exist and every \num{key} is a recorded number. */
+/**
+ * The section compiles, its figures exist, every \num{key} is a recorded number, and every
+ * declaration lean.json lists is built and found in the built environment.
+ */
 const reportProof: ShellGate = {
   name: "report_proof",
   risk: "hard",
   timeoutMs: 900_000,
-  command: (v) => reportGate(v, "proof", [v.itemId ?? ""]),
+  // A config that names a toolchain the PATH does not carry reaches the gate script this way.
+  command: (v) => (v.lean === undefined || v.lake === undefined ? "" : "LEAN=" + shq(v.lean) + " LAKE=" + shq(v.lake) + " ") + reportGate(v, "proof", [v.itemId ?? ""]),
 };
 
 /** The numbers reproduce from the script and move with the seed: the one check prose cannot fake. */
@@ -190,6 +198,18 @@ const reportEvidence: ShellGate = {
   risk: "hard",
   timeoutMs: 900_000,
   command: (v) => reportGate(v, "evidence", [String(v.reportSeed ?? 1), v.itemId ?? ""]),
+};
+
+/**
+ * A figure is a picture: no rerun can tell a redrawn plot from the one that was reviewed, so a vision
+ * model reviews it and the verdict is recorded in work/<item>/figures.review.json. An entry that is
+ * missing, or unreviewed, is red: silence is not approval. No --allow-unreviewed here.
+ */
+const reportFigures: ShellGate = {
+  name: "report_figures",
+  risk: "hard",
+  timeoutMs: 300_000,
+  command: (v) => reportGate(v, "figures", [v.itemId ?? ""]),
 };
 
 const GATES: Record<Profile, Partial<Record<"spec" | "proof" | "antiTamper" | "postMerge", ShellGate[]>>> = {
@@ -208,8 +228,9 @@ const GATES: Record<Profile, Partial<Record<"spec" | "proof" | "antiTamper" | "p
   //   exist and every \num{key} must name a number the evidence recorded.
   // - antiTamper reruns the script (twice, with different seeds) because this is the stage where the
   //   tree is already committed and the only thing left to distrust is the recorded copy itself.
-  // - postMerge repeats the section gate, because a merge is where a figure path or a key breaks.
-  report: { spec: [reportSpec], proof: [reportProof], antiTamper: [reportEvidence], postMerge: [reportProof] },
+  // - postMerge repeats the section gate, because a merge is where a figure path or a key breaks, and
+  //   adds the figure review, so a merged report cannot carry an unreviewed figure silently.
+  report: { spec: [reportSpec], proof: [reportProof], antiTamper: [reportEvidence], postMerge: [reportFigures, reportProof] },
 };
 
 /**

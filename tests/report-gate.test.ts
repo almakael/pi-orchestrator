@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { delimiter, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 // The gate is a command the pipeline runs, not a library: the tests run it the same way, in a fixture
@@ -34,6 +34,10 @@ interface Fixture {
   namelessProducer?: boolean;
   /** The script ignores $SEED, so both seeds produce the same numbers. */
   fixed?: boolean;
+  /** The claim the item proves in Lean, written to lean.json with the file it names. */
+  lean?: { file: string; declarations: string[] } | null;
+  /** A lakefile above the proof, so the gate builds the project instead of the single file. */
+  lakefile?: boolean;
 }
 
 const RUN_SCRIPT = "#!/bin/sh\nset -eu\nnode run.mjs\n";
@@ -94,15 +98,35 @@ function fixture(over: Fixture = {}): string {
   }
   // Analytics first: the gate refuses an item that neither proves nor names its claims.
   if (over.noLean !== null) put(root, "work/t1/no-lean.json", JSON.stringify(over.noLean ?? { claims: [] }) + "\n");
+  // A claim is a lemma: lean.json names the file, and the gate has to build what it lists.
+  if (over.lean !== null && over.lean !== undefined) {
+    put(root, "work/t1/lean.json", JSON.stringify(over.lean) + "\n");
+    if (over.lean.file !== "") put(root, "work/t1/" + over.lean.file, "def dosCrho (nu : Float) : Float := nu\n");
+    if (over.lakefile === true) put(root, "work/t1/proof/lakefile.toml", 'name = "dos"\n');
+  }
   put(root, "report/report.tex", over.tex ?? TEX);
   return root;
 }
 
 function gate(root: string, ...args: string[]): { ok: boolean; detail: string } {
-  const run = spawnSync(process.execPath, [SCRIPT, ...args], { cwd: root, encoding: "utf8", timeout: 300_000 });
+  return gateWith(root, {}, args);
+}
+
+/** The same gate with an environment of its own: $LEAN and $LAKE are how a toolchain is named. */
+function gateWith(root: string, env: Record<string, string>, args: string[]): { ok: boolean; detail: string } {
+  // A stand-in toolchain lives in <root>/bin, ahead of whatever the machine really has.
+  const path = join(root, "bin") + delimiter + (process.env.PATH ?? "");
+  const run = spawnSync(process.execPath, [SCRIPT, ...args], { cwd: root, encoding: "utf8", timeout: 300_000, env: { ...process.env, ...env, PATH: path } });
   const line = (run.stdout ?? "").trimEnd().split("\n").filter((l) => l.startsWith("{")).pop();
   if (line === undefined) throw new Error("no verdict line from the gate: " + (run.stdout ?? "") + (run.stderr ?? ""));
   return JSON.parse(line) as { ok: boolean; detail: string };
+}
+
+/** A toolchain the gate cannot tell from the real one: it only reads the exit status and the words. */
+function fakeTool(root: string, name: string, body: string): void {
+  const path = join(root, "bin", name);
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, "#!/bin/sh\n" + body + "\n", { mode: 0o755 });
 }
 
 describe("report gate: spec", () => {
@@ -257,10 +281,160 @@ describe("report gate: proof", () => {
     // the number is reported, never gated.
     expect(verdict.detail).toMatch(/[1-9]\d* plain number\(s\) outside/);
   });
+});
 
+describe("report gate: the claim is built", () => {
+  const PROOF = { file: "proof/Dos/Basic.lean", declarations: ["dosCrho"] };
+  /** The compiler's own words: they are what the detail has to carry back. */
+  const BROKEN = "echo 'Basic.lean:3:0: error: unknown identifier dosCrho' >&2\nexit 1";
+
+  it("goes red on a failing build, and the detail carries the compiler's output", () => {
+    const root = fixture({ lean: PROOF });
+    fakeTool(root, "lean", BROKEN);
+    const verdict = gate(root, "proof", "t1");
+    expect(verdict.ok).toBe(false);
+    expect(verdict.detail).toContain("proof/Dos/Basic.lean");
+    expect(verdict.detail).toContain("unknown identifier dosCrho");
+  });
+
+  it("accepts a build in which every listed declaration exists", () => {
+    const root = fixture({ lean: PROOF });
+    fakeTool(root, "lean", "exit 0");
+    const verdict = gate(root, "proof", "t1");
+    expect(verdict.ok).toBe(true);
+    expect(verdict.detail).toContain("1 declaration(s) in proof/Dos/Basic.lean");
+    expect(verdict.detail).toContain("found by #check");
+  });
+
+  it("names a missing toolchain instead of skipping the proof", () => {
+    const root = fixture({ lean: PROOF });
+    const verdict = gateWith(root, { LEAN: "no-such-lean-compiler" }, ["proof", "t1"]);
+    expect(verdict.ok).toBe(false);
+    expect(verdict.detail).toContain("is not installed on this machine");
+    expect(verdict.detail).toContain("no-such-lean-compiler");
+  });
+
+  it("builds the project when a lakefile is present", () => {
+    const root = fixture({ lean: PROOF, lakefile: true });
+    fakeTool(root, "lake", "exit 0");
+    const verdict = gate(root, "proof", "t1");
+    expect(verdict.ok).toBe(true);
+    expect(verdict.detail).toContain("built by lake build");
+  });
+
+  it("goes red when the declared name is not in the environment the build produced", () => {
+    // The project builds; lean.json names a declaration the kernel has never heard of.
+    const root = fixture({ lean: PROOF, lakefile: true });
+    fakeTool(root, "lake", 'case "$1" in build) exit 0;; esac\necho "unknown identifier dosCrho" >&2\nexit 1');
+    const verdict = gate(root, "proof", "t1");
+    expect(verdict.ok).toBe(false);
+    expect(verdict.detail).toContain("is not in its environment");
+    expect(verdict.detail).toContain("unknown identifier dosCrho");
+  });
+
+  it("keeps no-lean.json as the whole requirement when lean.json lists nothing", () => {
+    const root = fixture({ lean: { file: "", declarations: [] } });
+    const verdict = gate(root, "proof", "t1");
+    expect(verdict.ok).toBe(true);
+    expect(verdict.detail).toContain("no lean.json declarations");
+  });
+
+  it("refuses a declaration list that is not a list of Lean names", () => {
+    const root = fixture({ lean: { file: "proof/Dos/Basic.lean", declarations: ["dos Crho"] } });
+    const verdict = gate(root, "proof", "t1");
+    expect(verdict.ok).toBe(false);
+    expect(verdict.detail).toContain("is not a Lean name");
+  });
+
+  it("refuses a lean.json that names a file the item does not have", () => {
+    const root = fixture();
+    put(root, "work/t1/lean.json", JSON.stringify({ file: "proof/Gone.lean", declarations: ["dosCrho"] }));
+    const verdict = gate(root, "proof", "t1");
+    expect(verdict.ok).toBe(false);
+    expect(verdict.detail).toContain("proof/Gone.lean");
+  });
+});
+
+describe("report gate: proof without a claim", () => {
   it("fails an item that ships no section", () => {
     const root = fixture();
     rmSync(join(root, "report/report.tex"));
     expect(gate(root, "proof", "t1").detail).toContain("report/report.tex is missing");
   });
 });
+
+describe("report gate: figures", () => {
+  const reviewed = (root: string, entries: unknown[]): string => {
+    put(root, "work/t1/figures.review.json", JSON.stringify({ figures: entries }, null, 2) + "\n");
+    return root;
+  };
+  // No PDF is rendered here: the gate is about the recorded review, not about poppler.
+  const figures = (root: string, ...args: string[]) => gateWith(root, { FIG_RENDER: "noop" }, ["figures", "t1", ...args]);
+
+  it("goes red when no review was recorded at all", () => {
+    const verdict = figures(fixture());
+    expect(verdict.ok).toBe(false);
+    expect(verdict.detail).toContain("figures.review.json is missing");
+  });
+
+  it("goes red when a figure has no entry in the review", () => {
+    const verdict = figures(reviewed(fixture(), []));
+    expect(verdict.ok).toBe(false);
+    expect(verdict.detail).toContain("report/figs/sum.pdf has no entry");
+  });
+
+  it("goes red on a mismatch that does not say why", () => {
+    const root = reviewed(fixture(), [{ figure: "figs/sum.pdf", caption: "", model: "openrouter/some-vision", verdict: "mismatch", note: "no axes" }]);
+    const verdict = figures(root);
+    expect(verdict.ok).toBe(false);
+    expect(verdict.detail).toContain("without a why");
+  });
+
+  it("accepts a mismatch that explains the deviation", () => {
+    const root = reviewed(fixture(), [
+      { figure: "figs/sum.pdf", caption: "", model: "openrouter/some-vision", verdict: "mismatch", note: "no axes", why: "the page shows a straight line where the caption claims a peak" },
+    ]);
+    expect(figures(root).ok).toBe(true);
+  });
+
+  it("treats an unreviewed figure as red, and names the command that reviews it", () => {
+    const verdict = figures(reviewed(fixture(), [{ figure: "figs/sum.pdf", caption: "", model: "", verdict: "unreviewed", note: "not looked at" }]));
+    expect(verdict.ok).toBe(false);
+    expect(verdict.detail).toContain("is unreviewed");
+    expect(verdict.detail).toContain("figure-review.mjs t1");
+  });
+
+  it("accepts an unreviewed figure only when the operator says so", () => {
+    const root = reviewed(fixture(), [{ figure: "figs/sum.pdf", caption: "", model: "", verdict: "unreviewed", note: "not looked at" }]);
+    const verdict = figures(root, "--allow-unreviewed");
+    expect(verdict.ok).toBe(true);
+    expect(verdict.detail).toContain("allowed by --allow-unreviewed");
+  });
+
+  it("is green when every figure was reviewed ok, and says rendering was skipped", () => {
+    const root = reviewed(fixture(), [{ figure: "figs/sum.pdf", caption: "Total energy.", model: "openrouter/some-vision", verdict: "ok", note: "a curve with axes" }]);
+    const verdict = figures(root);
+    expect(verdict.ok).toBe(true);
+    expect(verdict.detail).toContain("1 of 1 figure(s) reviewed ok");
+    expect(verdict.detail).toContain("rendering skipped: FIG_RENDER=noop");
+  });
+
+  it("refuses a verdict nobody signed", () => {
+    const root = reviewed(fixture(), [{ figure: "figs/sum.pdf", caption: "", model: "", verdict: "ok", note: "trust me" }]);
+    const verdict = figures(root);
+    expect(verdict.ok).toBe(false);
+    expect(verdict.detail).toContain("names no model");
+  });
+
+  it("refuses a verdict that is not one of the three", () => {
+    const root = reviewed(fixture(), [{ figure: "figs/sum.pdf", caption: "", model: "openrouter/some-vision", verdict: "fine", note: "" }]);
+    expect(figures(root).detail).toContain('has verdict "fine"');
+  });
+
+  it("does not ask for a review when the report ships no figure", () => {
+    const verdict = figures(fixture({ figure: false }));
+    expect(verdict.ok).toBe(true);
+    expect(verdict.detail).toContain("no report/figs/*.pdf");
+  });
+});
+

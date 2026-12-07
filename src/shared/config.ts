@@ -25,6 +25,8 @@ export interface Config {
     build: string;
     /** Single-file check for fast iterations. */
     checkFile: string;
+    lean: string;
+    lake: string;
     /** Formatter/linter. */
     lint: string;
     /** Node/TS build for the ts-code profile, run locally. */
@@ -64,6 +66,8 @@ export const DEFAULT_CONFIG: Config = {
   commands: {
     build: "lake build -j2",
     checkFile: "lake env lean",
+    lean: "lean",
+    lake: "lake",
     lint: "lean-fmt",
     localBuild: "npm run typecheck",
     localTest: "npm test",

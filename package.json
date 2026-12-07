@@ -37,6 +37,8 @@
     "dist/",
     "prompts/",
     "scripts/report-gate.mjs",
+    "scripts/report-common.mjs",
+    "scripts/figure-review.mjs",
     "AGENTS.md"
   ],
   "scripts": {

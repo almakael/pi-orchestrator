@@ -31,6 +31,7 @@ covers the whole item). What runs today:
 | rerun compares to the recorded copy within a tolerance, per-key override | yes | `... evidence`, default `rtol = 1e-6`, override in `work/<item>/numbers.tolerance.json` |
 | a different seed must *not* reproduce | yes | `... evidence` runs twice, `SEED=<cfg.report.seed>` then `SEED+1`; identical numbers are red |
 | every figure has a producer | yes, by name | every `report/figs/<x>.pdf` needs a `.py`/`.mjs` under `work/<item>/` that mentions `<x>` |
+| a figure's *content* is reviewed by a vision model, and the review is recorded | yes, as a record the gate enforces | `... figures <item>` (`report_figures`, post-merge) reads `work/<item>/figures.review.json`; `scripts/figure-review.mjs` writes it, `--call` asks `pi` headless |
 | `latexmk` exits 0, `\includegraphics` targets exist, `\num{key}` lint | yes | `... proof`, `report_proof` in the proof and post-merge stages; `latexmk` absent = skipped with a note |
 | numbers in prose that are not `\num{key}` | counted, not gated | the verdict detail says how many were seen |
 | computing run and writing run are separate | yes | spec stage uses `prompts/evidence.md` with a shell; proof stage uses `prompts/report.md` with no shell |
@@ -42,7 +43,9 @@ Not built, and not hidden behind a green gate:
 - **no `ItemKind`**: the profile decides, so a run is all-report or all-Lean; a mixed run is not possible.
 - **figures are regenerated, not compared**: the producer runs in a copy of the item with `FIG_OUT`
   and must write more than 1024 bytes; byte equality is not checked, because a PDF carries its own
-  timestamps. A producer that draws a different plot from the same figure name still passes.
+  timestamps. A producer that draws a different plot from the same figure name still passes this gate.
+  What can see it is the recorded vision review, and the gate only enforces that the review exists,
+  names a model and explains a `mismatch` — not that the model was right.
 - **empty `numbers.json`** (the explicitly qualitative item) is red: `spec` requires at least one number.
 - **the seed lives in config** (`config.report.seed`), not in the spec note; `spec.seed` is not a field.
 - **no artifacts manifest**: only `run.sh` and `numbers.json` are digested; figure files can be swapped
@@ -90,6 +93,13 @@ evidence:  run.sh reruns clean          (py)
 Figure provenance is a regeneration: the `work/<item>/` script that names `report/figs/x.pdf`
 runs in a copy of the item with `FIG_OUT` pointing at a temp dir, and must write a file larger than
 1024 bytes there. A figure nobody can regenerate is not an artifact.
+
+That still says nothing about the picture. The content check is a vision review, recorded rather than
+computed: `report/figs/*.pdf` is rendered (first page, ~1100 px wide, `pdftoppm` else `magick`, choice
+cached in `work/<item>/figures.render.json`) and a model is asked whether the page shows what its
+`\caption` claims. The gate enforces the record in `work/<item>/figures.review.json` — no entry or
+`unreviewed` is red, `mismatch` needs a `why` — because a non-deterministic judgement inside a
+deterministic gate would be a coin flip with a green face.
 
 ### 3. Gate list for `proof` (report flavour)
 
