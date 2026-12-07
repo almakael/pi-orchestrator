@@ -48,7 +48,7 @@
     "gen:lean": "node scripts/gen-lean-enums.mjs",
     "lean:audit": "node scripts/lean-audit.mjs",
     "release": "node scripts/release.mjs",
-    "version": "node scripts/release.mjs"
+    "postversion": "node scripts/release.mjs"
   },
   "dependencies": {
     "pi-fabric": "^0.148.0"
