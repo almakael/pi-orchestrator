@@ -16,7 +16,7 @@ try {
   console.log("tagged " + tag);
 }
 
-for (const remote of ["origin", "mirror"]) {
+for (const remote of ["origin"]) {
   try {
     run("git", ["push", remote, "HEAD:main", tag]);
   } catch {

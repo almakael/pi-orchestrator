@@ -204,3 +204,41 @@ The pipeline runs models through pi and pi-fabric; those are separate works unde
 
 No web UI, no daemon, no DAG engine, no checkbox workflow, no second structured-output layer. If a
 change needs one of those, it is not this package.
+
+## How a report is produced
+
+An item of the `report` profile is a directory `work/<item>/` plus a LaTeX section `report/`.
+
+```
+work/<item>/spec.md          quantity, tolerance, seed -- what is being claimed
+work/<item>/run.sh           one command: numbers, figures, numbers.tex
+work/<item>/calc.py          the estimator; reads SEED, writes numbers.json
+work/<item>/figs.py          figure producers; honour FIG_OUT
+work/<item>/numbers.json     flat {key: number} -- the only source of quoted numbers
+work/<item>/no-lean.json     claims Lean does not prove, each with a reason
+work/<item>/lean.json        optional: declarations the gate must build
+work/<item>/figures.review.json  a vision review per figure
+report/report.tex            the section; every computed number is 
+um{key}
+report/numbers.tex           generated from numbers.json
+report/figs/*.pdf            written by the producers, not by hand
+```
+
+Operator loop:
+
+```sh
+bash work/<item>/run.sh                       # produce numbers and figures
+node scripts/report-gate.mjs spec   <item>     # contract of the item
+node scripts/report-gate.mjs evidence <seed> <item>  # rerun in a scratch copy, compare, regenerate figures
+node scripts/report-gate.mjs proof  <item>     # 
+um{} keys, figures present, latexmk, Lean declarations
+node scripts/figure-review.mjs <item> --call   # record a vision verdict per figure
+node scripts/report-gate.mjs figures <item>    # every figure reviewed, mismatches explained
+```
+
+What each gate proves, and what it does not: `evidence` proves the numbers reproduce and
+change with the seed; `proof` proves the prose cites no number the data does not have; `figures`
+proves a review exists and explains itself. None of them proves the physics, and a number written
+as plain text is reported rather than checked -- quoting it through 
+um{} is how you make it
+checkable.
