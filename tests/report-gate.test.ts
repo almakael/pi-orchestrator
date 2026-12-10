@@ -23,7 +23,7 @@ interface Fixture {
   noLean?: { claims: { text: string; why: string }[] } | null;
   /** The recorded numbers. The default is what run.sh prints for seed 1. */
   numbers?: Record<string, number>;
-  tolerance?: Record<string, number>;
+  tolerance?: Record<string, number | { rtol?: number; atol?: number }>;
   note?: string;
   tex?: string;
   /** A figure under report/figs/ and a producer that regenerates it. */
@@ -176,6 +176,22 @@ describe("report gate: evidence", () => {
     expect(verdict.ok).toBe(false);
     expect(verdict.detail).toContain("does not reproduce");
     expect(verdict.detail).toContain("energy");
+  });
+
+  it("accepts an absolute floor for a stochastic estimate", () => {
+    // The default run writes energy = 4.5 at seed 7; only atol can admit this difference.
+    const root = fixture({
+      numbers: { energy: 4.5000001, count: 42 },
+      tolerance: { energy: { rtol: 1e-9, atol: 1e-3 } },
+    });
+    expect(gate(root, "evidence", "7", "t1").ok).toBe(true);
+  });
+
+  it("still rejects a difference larger than the absolute floor", () => {
+    const root = fixture({ numbers: { energy: 4.6, count: 42 }, tolerance: { energy: { rtol: 1e-9, atol: 1e-3 } } });
+    const verdict = gate(root, "evidence", "7", "t1");
+    expect(verdict.ok).toBe(false);
+    expect(verdict.detail).toContain("atol 0.001");
   });
 
   it("defaults to a 1e-6 relative tolerance", () => {

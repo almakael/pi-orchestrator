@@ -41,12 +41,18 @@ function tolerances(file) {
     throw new Missing("numbers.tolerance.json is not JSON: " + err.message);
   }
   need(raw !== null && typeof raw === "object" && !Array.isArray(raw), "numbers.tolerance.json is not a flat {key: rtol} object");
-  for (const [key, value] of Object.entries(raw)) need(typeof value === "number" && value >= 0, "numbers.tolerance.json." + key + " is not a tolerance");
+  for (const [key, value] of Object.entries(raw)) {
+    // A Monte-Carlo estimate needs an absolute floor as well: rtol alone makes an honest
+    // run red whenever the estimate is near zero. Either form is allowed per key.
+    const ok = (typeof value === "number" && value >= 0) ||
+      (value !== null && typeof value === "object" && typeof value.rtol === "number" && value.rtol >= 0 && (value.atol === undefined || (typeof value.atol === "number" && value.atol >= 0)));
+    need(ok, "numbers.tolerance.json." + key + " is not a tolerance (a number, or {rtol, atol})");
+  }
   return raw;
 }
 
 /** Relative comparison, with 0 == 0 as the only way two zeros can agree. */
-const close = (a, b, rtol) => a === b || Math.abs(a - b) <= rtol * Math.max(Math.abs(a), Math.abs(b));
+const close = (a, b, rtol, atol = 0) => a === b || Math.abs(a - b) <= Math.max(rtol * Math.max(Math.abs(a), Math.abs(b)), atol);
 
 /** Every key of the recorded number that the rerun did not reproduce, first differences first. */
 function differences(produced, recorded, rtol) {
@@ -56,9 +62,11 @@ function differences(produced, recorded, rtol) {
       out.push("missing key " + key);
       continue;
     }
-    const limit = rtol[key] ?? DEFAULT_RTOL;
-    if (!close(produced[key], recorded[key], limit)) {
-      out.push(key + ": recorded " + recorded[key] + ", rerun " + produced[key] + " (rtol " + limit + ")");
+    const spec = rtol[key] ?? DEFAULT_RTOL;
+    const limit = typeof spec === "number" ? spec : spec.rtol ?? DEFAULT_RTOL;
+    const atol = typeof spec === "number" ? 0 : spec.atol ?? 0;
+    if (!close(produced[key], recorded[key], limit, atol)) {
+      out.push(key + ": recorded " + recorded[key] + ", rerun " + produced[key] + " (rtol " + limit + (atol ? ", atol " + atol : "") + ")");
     }
   }
   for (const key of Object.keys(produced)) if (!(key in recorded)) out.push("unrecorded key " + key);
